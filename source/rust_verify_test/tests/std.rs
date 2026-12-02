@@ -3501,3 +3501,31 @@ test_verify_one_file! {
         struct G<A> { a: A }
     } => Ok(())
 }
+
+test_verify_one_file! {
+    #[test] from_bool verus_code! {
+        use vstd::prelude::*;
+
+        fn test(b: bool) {
+            let a = u8::from(b);
+            assert(a == if b { 1u8 } else { 0 });
+            let a = u128::from(b);
+            assert(a == if b { 1u128 } else { 0 });
+            let a = usize::from(b);
+            assert(a == if b { 1usize } else { 0 });
+            let a = i8::from(b);
+            assert(a == if b { 1i8 } else { 0 });
+            let a = i64::from(b);
+            assert(a == if b { 1i64 } else { 0 });
+            let a = isize::from(b);
+            assert(a == if b { 1isize } else { 0 });
+            let a: i32 = b.into();
+            assert(a == if b { 1i32 } else { 0 });
+        }
+
+        fn test_fails(b: bool) {
+            let a = i32::from(b);
+            assert(a == 0); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 1)
+}

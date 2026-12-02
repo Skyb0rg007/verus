@@ -1623,3 +1623,30 @@ test_verify_one_file! {
         }
     } => Err(err) => assert_vir_error_msg(err, "assignment is not allowed in `assert ... by` statement")
 }
+
+test_verify_one_file! {
+    #[test] signed_shr_is_div verus_code! {
+        use vstd::prelude::*;
+        use vstd::bits::*;
+        use vstd::arithmetic::power2::{pow2, lemma2_to64};
+
+        proof fn test(x: i64, n: i64, y: i8)
+            requires
+                0 <= n < 64,
+        {
+            lemma_i64_shr_is_div(x, n);
+            assert(x >> n == x as int / (pow2(n as nat) as int));
+            lemma_i8_shr_is_div(y, 7i8);
+            lemma2_to64();
+            assert(pow2(7i8 as nat) == 128);
+            assert(y >> 7i8 == if y < 0 { -1i8 } else { 0 });
+        }
+
+        proof fn test_rounds_down() {
+            lemma_i32_shr_is_div(-7i32, 1i32);
+            lemma2_to64();
+            assert((-7i32) >> 1i32 == -4);
+            assert((-7i32) >> 1i32 == -3); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 1)
+}

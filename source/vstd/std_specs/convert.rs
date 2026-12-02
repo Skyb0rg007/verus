@@ -152,6 +152,28 @@ impl_from_spec! {i16 => [i32 i64 isize i128]}
 impl_from_spec! {i32 => [i64 i128]}
 impl_from_spec! {i64 => [i128]}
 
+macro_rules! impl_from_bool_spec {
+    ([$($to: ty)*]) => {
+        verus!{
+        $(
+        pub assume_specification[ <$to as core::convert::From<bool>>::from ](a: bool) -> (ret: $to);
+
+        impl FromSpecImpl<bool> for $to {
+            open spec fn obeys_from_spec() -> bool {
+                true
+            }
+
+            open spec fn from_spec(v: bool) -> $to {
+                if v { 1 } else { 0 }
+            }
+        }
+        )*
+        }
+    };
+}
+
+impl_from_bool_spec! {[u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize]}
+
 macro_rules! impl_int_try_from_spec {
     ($from:ty => [$($to:ty)*]) => {
         verus!{

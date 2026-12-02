@@ -16,6 +16,8 @@ use super::arithmetic::power2::{
 };
 #[cfg(verus_keep_ghost)]
 use super::arithmetic::div_mod::{
+    lemma_fundamental_div_mod,
+    lemma_fundamental_div_mod_converse_div,
     lemma_div_by_multiple,
     lemma_div_denominator,
     lemma_div_is_ordered,
@@ -113,6 +115,101 @@ lemma_shr_is_div!(lemma_u32_shr_is_div, u32);
 lemma_shr_is_div!(lemma_u16_shr_is_div, u16);
 lemma_shr_is_div!(lemma_u8_shr_is_div, u8);
 lemma_shr_is_div!(lemma_usize_shr_is_div, usize);
+
+// Division of any integer by a product, one factor at a time, rounding down.
+#[cfg(verus_keep_ghost)]
+verus! {
+proof fn lemma_div_div_rounding_down(x: int, a: int, b: int)
+    requires
+        0 < a,
+        0 < b,
+    ensures
+        x / a / b == x / (a * b),
+{
+    let q = x / a;
+    let r = x % a;
+    let q2 = q / b;
+    let r2 = q % b;
+    lemma_fundamental_div_mod(x, a);
+    lemma_fundamental_div_mod(q, b);
+    assert(x == q2 * (a * b) + (a * r2 + r)) by (nonlinear_arith)
+        requires
+            x == a * q + r,
+            q == b * q2 + r2,
+    ;
+    assert(0 <= a * r2 + r < a * b) by (nonlinear_arith)
+        requires
+            0 <= r < a,
+            0 <= r2 < b,
+    ;
+    lemma_fundamental_div_mod_converse_div(x, a * b, q2, a * r2 + r);
+}
+} // verus!
+
+macro_rules! lemma_signed_shr_is_div {
+    ($name:ident, $iN:ty) => {
+        #[cfg(verus_keep_ghost)]
+        verus! {
+        #[doc = "Proof that for x and n of type "]
+        #[doc = stringify!($iN)]
+        #[doc = ", shifting x right by n is equivalent to division of x by 2^n, rounding down."]
+        pub broadcast proof fn $name(x: $iN, shift: $iN)
+            requires
+                0 <= shift < <$iN>::BITS,
+            ensures
+                #[trigger] (x >> shift) == x as int / (pow2(shift as nat) as int),
+            decreases shift,
+        {
+            // Arithmetic shifts round down, so each step pins the quotient by its remainder.
+            reveal(pow);
+            if shift == 0 {
+                assert(x >> 0 == x) by (bit_vector);
+                assert(pow2(0) == 1) by (compute_only);
+                assert(x >> shift == x >> 0);
+            } else if shift == 1 {
+                assert(0 <= x & 1 < 2 && (x >> 1) * 2 + (x & 1) == x) by (bit_vector);
+                assert(pow2(1) == 2) by (compute_only);
+                lemma_fundamental_div_mod_converse_div(x as int, 2, (x >> 1) as int, (x & 1) as int);
+                assert(x >> shift == x >> 1);
+            } else if shift == 2 {
+                assert(0 <= x & 3 < 4 && (x >> 2) * 4 + (x & 3) == x) by (bit_vector);
+                assert(pow2(2) == 4) by (compute_only);
+                lemma_fundamental_div_mod_converse_div(x as int, 4, (x >> 2) as int, (x & 3) as int);
+                assert(x >> shift == x >> 2);
+            } else if shift == 3 {
+                assert(0 <= x & 7 < 8 && (x >> 3) * 8 + (x & 7) == x) by (bit_vector);
+                assert(pow2(3) == 8) by (compute_only);
+                lemma_fundamental_div_mod_converse_div(x as int, 8, (x >> 3) as int, (x & 7) as int);
+                assert(x >> shift == x >> 3);
+            } else {
+                let s = shift as u32;
+                assert(x >> shift == x >> s);
+                assert(x >> (shift - 4) as $iN == x >> sub(s, 4));
+                let y = x >> (sub(s, 4));
+                assert(x >> s == (x >> sub(s, 4)) >> 4u32) by (bit_vector)
+                    requires
+                        4 <= s < <$iN>::BITS,
+                ;
+                assert(0 <= y & 15 < 16 && (y >> 4u32) * 16 + (y & 15) == y) by (bit_vector);
+                lemma_fundamental_div_mod_converse_div(y as int, 16, (y >> 4u32) as int, (y & 15) as int);
+                $name(x, (shift - 4) as $iN);
+                lemma_pow2_pos((shift - 4) as nat);
+                assert(pow2(4) == 16) by (compute_only);
+                lemma_pow2_adds((shift - 4) as nat, 4);
+                lemma_div_div_rounding_down(x as int, pow2((shift - 4) as nat) as int, 16);
+                assert(pow2(shift as nat) == pow2((shift - 4) as nat) * 16);
+            }
+        }
+        }
+    };
+}
+
+lemma_signed_shr_is_div!(lemma_i128_shr_is_div, i128);
+lemma_signed_shr_is_div!(lemma_i64_shr_is_div, i64);
+lemma_signed_shr_is_div!(lemma_i32_shr_is_div, i32);
+lemma_signed_shr_is_div!(lemma_i16_shr_is_div, i16);
+lemma_signed_shr_is_div!(lemma_i8_shr_is_div, i8);
+lemma_signed_shr_is_div!(lemma_isize_shr_is_div, isize);
 
 // Proofs of when a power of 2 fits in an unsigned type.
 macro_rules! lemma_pow2_no_overflow {
