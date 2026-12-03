@@ -6,6 +6,7 @@ pub mod atomic;
 #[cfg(not(verus_verify_core))]
 pub mod bits;
 pub mod borrow;
+pub mod cell;
 pub mod char;
 pub mod clone;
 pub mod cmp;
