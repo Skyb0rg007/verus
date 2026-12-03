@@ -5,6 +5,7 @@ pub mod array;
 pub mod atomic;
 pub mod bits;
 pub mod borrow;
+pub mod cell;
 pub mod char;
 pub mod clone;
 pub mod cmp;

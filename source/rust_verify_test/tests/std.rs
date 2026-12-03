@@ -3501,3 +3501,34 @@ test_verify_one_file! {
         struct G<A> { a: A }
     } => Ok(())
 }
+
+test_verify_one_file! {
+    #[test] unsafe_cell_opaque verus_code! {
+        use vstd::prelude::*;
+        use core::cell::UnsafeCell;
+
+        struct Guarded<T> {
+            n: u8,
+            data: UnsafeCell<T>,
+        }
+
+        impl<T> Guarded<T> {
+            const fn new(data: T) -> (r: Self)
+                ensures r.n == 3,
+            {
+                Guarded { n: 3, data: UnsafeCell::new(data) }
+            }
+        }
+
+        fn test() {
+            let g = Guarded::new(5u8);
+            assert(g.n == 3);
+        }
+
+        fn test_fails() {
+            let a = UnsafeCell::new(5u8);
+            let b = UnsafeCell::new(5u8);
+            assert(a == b); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 1)
+}
