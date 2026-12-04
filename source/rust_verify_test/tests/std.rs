@@ -3532,3 +3532,32 @@ test_verify_one_file! {
         }
     } => Err(err) => assert_fails(err, 1)
 }
+
+test_verify_one_file! {
+    #[test] unsafe_cell_recursive_type verus_code! {
+        use vstd::prelude::*;
+        use core::cell::UnsafeCell;
+
+        struct Node {
+            n: u8,
+            next: Option<Box<UnsafeCell<Node>>>,
+        }
+
+        fn test() {
+            let tail = Node { n: 1, next: None };
+            let head = Node { n: 2, next: Some(Box::new(UnsafeCell::new(tail))) };
+            assert(head.n == 2 && head.next is Some);
+        }
+    } => Ok(())
+}
+
+test_verify_one_file! {
+    #[test] unsafe_cell_get_unsupported verus_code! {
+        use vstd::prelude::*;
+        use core::cell::UnsafeCell;
+
+        fn test(c: &UnsafeCell<u8>) -> *mut u8 {
+            c.get()
+        }
+    } => Err(err) => assert_vir_error_msg(err, "::get` is not supported")
+}

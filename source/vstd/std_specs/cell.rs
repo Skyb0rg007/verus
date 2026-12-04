@@ -15,6 +15,7 @@ verus! {
 #[verifier::accept_recursive_types(T)]
 pub struct ExUnsafeCell<T: ?Sized>(UnsafeCell<T>);
 
-pub assume_specification<T>[ UnsafeCell::<T>::new ](value: T) -> UnsafeCell<T>;
+pub assume_specification<T>[ UnsafeCell::<T>::new ](value: T) -> UnsafeCell<T>
+;
 
 } // verus!
