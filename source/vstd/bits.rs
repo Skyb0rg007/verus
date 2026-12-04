@@ -50,6 +50,33 @@ pub proof fn lemma_unsigned_int_max_is_pow2_minus_1()
     assert(0x1_0000_0000_0000_0000_0000_0000_0000_0000 == pow2(128)) by (compute);
 }
 
+// Division of any integer by a product, one factor at a time, rounding down.
+proof fn lemma_div_div_rounding_down(x: int, a: int, b: int)
+    requires
+        0 < a,
+        0 < b,
+    ensures
+        x / a / b == x / (a * b),
+{
+    let q = x / a;
+    let r = x % a;
+    let q2 = q / b;
+    let r2 = q % b;
+    lemma_fundamental_div_mod(x, a);
+    lemma_fundamental_div_mod(q, b);
+    assert(x == q2 * (a * b) + (a * r2 + r)) by (nonlinear_arith)
+        requires
+            x == a * q + r,
+            q == b * q2 + r2,
+    ;
+    assert(0 <= a * r2 + r < a * b) by (nonlinear_arith)
+        requires
+            0 <= r < a,
+            0 <= r2 < b,
+    ;
+    lemma_fundamental_div_mod_converse_div(x, a * b, q2, a * r2 + r);
+}
+
 } // verus!
 // Proofs that shift right is equivalent to division by power of 2.
 macro_rules! lemma_shr_is_div {
@@ -116,36 +143,7 @@ lemma_shr_is_div!(lemma_u16_shr_is_div, u16);
 lemma_shr_is_div!(lemma_u8_shr_is_div, u8);
 lemma_shr_is_div!(lemma_usize_shr_is_div, usize);
 
-// Division of any integer by a product, one factor at a time, rounding down.
-#[cfg(verus_keep_ghost)]
-verus! {
-proof fn lemma_div_div_rounding_down(x: int, a: int, b: int)
-    requires
-        0 < a,
-        0 < b,
-    ensures
-        x / a / b == x / (a * b),
-{
-    let q = x / a;
-    let r = x % a;
-    let q2 = q / b;
-    let r2 = q % b;
-    lemma_fundamental_div_mod(x, a);
-    lemma_fundamental_div_mod(q, b);
-    assert(x == q2 * (a * b) + (a * r2 + r)) by (nonlinear_arith)
-        requires
-            x == a * q + r,
-            q == b * q2 + r2,
-    ;
-    assert(0 <= a * r2 + r < a * b) by (nonlinear_arith)
-        requires
-            0 <= r < a,
-            0 <= r2 < b,
-    ;
-    lemma_fundamental_div_mod_converse_div(x, a * b, q2, a * r2 + r);
-}
-} // verus!
-
+// Proofs that signed shift right is division by a power of 2, rounding down.
 macro_rules! lemma_signed_shr_is_div {
     ($name:ident, $iN:ty) => {
         #[cfg(verus_keep_ghost)]
