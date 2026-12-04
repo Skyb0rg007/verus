@@ -1650,3 +1650,23 @@ test_verify_one_file! {
         }
     } => Err(err) => assert_fails(err, 1)
 }
+
+test_verify_one_file! {
+    #[test] signed_shr_is_div_broadcast verus_code! {
+        use vstd::prelude::*;
+        use vstd::bits::*;
+        use vstd::arithmetic::power2::lemma2_to64;
+
+        proof fn test(x: i16, y: isize, z: i128) {
+            broadcast use lemma_i16_shr_is_div, lemma_isize_shr_is_div, lemma_i128_shr_is_div;
+            lemma2_to64();
+            assert(x >> 3i16 == x as int / 8);
+            assert(y >> 1isize == y as int / 2);
+            assert(z >> 2i128 == z as int / 4);
+        }
+
+        proof fn test_shift_too_large(x: i16) {
+            lemma_i16_shr_is_div(x, 16i16); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 1)
+}
