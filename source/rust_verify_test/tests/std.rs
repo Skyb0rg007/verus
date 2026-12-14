@@ -3882,3 +3882,119 @@ test_verify_one_file! {
         }
     } => Err(err) => assert_vir_error_msg(err, "postcondition not satisfied")
 }
+
+test_verify_one_file! {
+    #[test] be_le_bytes verus_code! {
+        use vstd::prelude::*;
+        use vstd::bytes::*;
+
+        fn be16(b: [u8; 2]) -> (r: u16)
+            ensures r == b[0] as u16 * 256 + b[1] as u16,
+        {
+            let r = u16::from_be_bytes(b);
+            proof { lemma_spec_u16_from_le_bytes_value(b@.reverse()); }
+            r
+        }
+
+        fn be32(b: [u8; 4]) -> (r: u32)
+            ensures r == b[0] as u32 * 0x1000000 + b[1] as u32 * 0x10000 + b[2] as u32 * 0x100 + b[3] as u32,
+        {
+            let r = u32::from_be_bytes(b);
+            proof { lemma_spec_u32_from_le_bytes_value(b@.reverse()); }
+            r
+        }
+
+        fn le64(b: [u8; 8]) -> (r: u64)
+            ensures r == b[0] as int + b[1] * 0x100 + b[2] * 0x1_0000 + b[3] * 0x100_0000
+                + b[4] * 0x1_0000_0000 + b[5] * 0x100_0000_0000 + b[6] * 0x1_0000_0000_0000
+                + b[7] * 0x100_0000_0000_0000,
+        {
+            let r = u64::from_le_bytes(b);
+            proof { lemma_spec_u64_from_le_bytes_value(b@); }
+            r
+        }
+
+        fn be64(b: [u8; 8]) -> (r: u64)
+            ensures r == b[7] as int + b[6] * 0x100 + b[5] * 0x1_0000 + b[4] * 0x100_0000
+                + b[3] * 0x1_0000_0000 + b[2] * 0x100_0000_0000 + b[1] * 0x1_0000_0000_0000
+                + b[0] * 0x100_0000_0000_0000,
+        {
+            let r = u64::from_be_bytes(b);
+            proof { lemma_spec_u64_from_le_bytes_value(b@.reverse()); }
+            r
+        }
+
+        fn to_be16(x: u16) -> (r: [u8; 2])
+            ensures r@ == seq![(x / 256) as u8, (x % 256) as u8],
+        {
+            let r = x.to_be_bytes();
+            proof { lemma_spec_u16_to_le_bytes_value(x); }
+            assert(r@ =~= seq![(x / 256) as u8, (x % 256) as u8]);
+            r
+        }
+
+        fn to_le32(x: u32) -> (r: [u8; 4])
+            ensures r[0] == x % 256, r[3] == x / 0x1000000,
+        {
+            let r = x.to_le_bytes();
+            proof { lemma_spec_u32_to_le_bytes_value(x); }
+            r
+        }
+
+        fn to_be64(x: u64) -> (r: [u8; 8])
+            ensures r[7] == x % 256, r[0] == x / 0x100_0000_0000_0000, r[6] == x / 256 % 256,
+        {
+            let r = x.to_be_bytes();
+            proof { lemma_spec_u64_to_le_bytes_value(x); }
+            r
+        }
+
+        fn round_trip(x: u32) {
+            let b = x.to_be_bytes();
+            let y = u32::from_be_bytes(b);
+            proof {
+                lemma_auto_spec_u32_to_from_le_bytes();
+                assert(b@.reverse() =~= spec_u32_to_le_bytes(x));
+            }
+            assert(y == x);
+        }
+
+        fn literal() {
+            let x = u16::from_be_bytes([0x12, 0x34]);
+            proof { lemma_spec_u16_from_le_bytes_value(seq![0x12u8, 0x34u8].reverse()); }
+            assert(x == 0x1234);
+            let b = 0x1234u16.to_le_bytes();
+            proof { lemma_spec_u16_to_le_bytes_value(0x1234); }
+            assert(b[0] == 0x34 && b[1] == 0x12);
+            let c = u8::from_be_bytes([7]);
+            assert(c == 7);
+            let d = 9u8.to_be_bytes();
+            assert(d[0] == 9);
+        }
+    } => Ok(())
+}
+
+test_verify_one_file! {
+    #[test] be_le_bytes_fails verus_code! {
+        use vstd::prelude::*;
+        use vstd::bytes::*;
+
+        fn be_is_not_le(b: [u8; 2]) {
+            let r = u16::from_be_bytes(b);
+            proof { lemma_spec_u16_from_le_bytes_value(b@.reverse()); }
+            assert(r == b[0] as u16 + b[1] as u16 * 256); // FAILS
+        }
+
+        fn to_be_is_not_le(x: u32) {
+            let r = x.to_be_bytes();
+            proof { lemma_spec_u32_to_le_bytes_value(x); }
+            assert(r[0] == x % 256); // FAILS
+        }
+
+        fn to_le_is_not_be(x: u64) {
+            let r = x.to_le_bytes();
+            proof { lemma_spec_u64_to_le_bytes_value(x); }
+            assert(r[0] == x / 0x100_0000_0000_0000); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 3)
+}

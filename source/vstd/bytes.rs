@@ -21,6 +21,30 @@ pub assume_specification[ <u8>::from_le_bytes ](bytes: [u8; 1]) -> u8
     no_unwind
 ;
 
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u8>::from_be_bytes ](bytes: [u8; 1]) -> u8
+    returns
+        bytes@[0],
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u8>::to_le_bytes ](x: u8) -> (bytes: [u8; 1])
+    ensures
+        bytes@ == seq![x],
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u8>::to_be_bytes ](x: u8) -> (bytes: [u8; 1])
+    ensures
+        bytes@ == seq![x],
+    opens_invariants none
+    no_unwind
+;
+
 // Conversion between u16 and little-endian byte sequences
 pub closed spec fn spec_u16_to_le_bytes(x: u16) -> Seq<u8> {
     #[verusfmt::skip]
@@ -380,6 +404,188 @@ pub exec fn u64_to_le_bytes(x: u64) -> (s: alloc::vec::Vec<u8>)
 {
     x.to_le_bytes().to_vec()
 }
+
+/// The value of `spec_u16_from_le_bytes(s)` as a sum of its bytes.
+pub proof fn lemma_spec_u16_from_le_bytes_value(s: Seq<u8>)
+    requires
+        s.len() == 2,
+    ensures
+        spec_u16_from_le_bytes(s) == s[0] + s[1] * 0x100,
+{
+    let s0 = s[0] as u16;
+    let s1 = s[1] as u16;
+    assert(s0 < 256 && s1 < 256 ==> s0 | s1 << 8 == (s0 + s1 * 0x100) as u16) by (bit_vector);
+}
+
+/// The bytes of `spec_u16_to_le_bytes(x)` in terms of division and remainder.
+pub proof fn lemma_spec_u16_to_le_bytes_value(x: u16)
+    ensures
+        spec_u16_to_le_bytes(x) == seq![(x % 0x100) as u8, (x / 0x100) as u8],
+{
+    assert((x & 0xff) == x % 0x100 && ((x >> 8) & 0xff) == x / 0x100) by (bit_vector);
+}
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u16>::from_be_bytes ](bytes: [u8; 2]) -> u16
+    returns
+        spec_u16_from_le_bytes(bytes@.reverse()),
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u16>::to_le_bytes ](x: u16) -> (bytes: [u8; 2])
+    ensures
+        bytes@ == spec_u16_to_le_bytes(x),
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u16>::to_be_bytes ](x: u16) -> (bytes: [u8; 2])
+    ensures
+        bytes@ == spec_u16_to_le_bytes(x).reverse(),
+    opens_invariants none
+    no_unwind
+;
+
+/// The value of `spec_u32_from_le_bytes(s)` as a sum of its bytes.
+pub proof fn lemma_spec_u32_from_le_bytes_value(s: Seq<u8>)
+    requires
+        s.len() == 4,
+    ensures
+        spec_u32_from_le_bytes(s) == s[0] + s[1] * 0x100 + s[2] * 0x10000 + s[3] * 0x1000000,
+{
+    let s0 = s[0] as u32;
+    let s1 = s[1] as u32;
+    let s2 = s[2] as u32;
+    let s3 = s[3] as u32;
+    #[verusfmt::skip]
+    assert(
+        (s0 < 256 && s1 < 256 && s2 < 256 && s3 < 256) ==>
+            s0 | s1 << 8 | s2 << 16 | s3 << 24 ==
+            (s0 + s1 * 0x100 + s2 * 0x10000 + s3 * 0x1000000) as u32
+    ) by (bit_vector);
+}
+
+/// The bytes of `spec_u32_to_le_bytes(x)` in terms of division and remainder.
+pub proof fn lemma_spec_u32_to_le_bytes_value(x: u32)
+    ensures
+        spec_u32_to_le_bytes(x) == seq![
+            (x % 0x100) as u8,
+            (x / 0x100 % 0x100) as u8,
+            (x / 0x10000 % 0x100) as u8,
+            (x / 0x1000000) as u8,
+        ],
+{
+    #[verusfmt::skip]
+    assert(
+        (x & 0xff) == x % 0x100 &&
+        ((x >> 8) & 0xff) == x / 0x100 % 0x100 &&
+        ((x >> 16) & 0xff) == x / 0x10000 % 0x100 &&
+        ((x >> 24) & 0xff) == x / 0x1000000
+    ) by (bit_vector);
+}
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u32>::from_be_bytes ](bytes: [u8; 4]) -> u32
+    returns
+        spec_u32_from_le_bytes(bytes@.reverse()),
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u32>::to_le_bytes ](x: u32) -> (bytes: [u8; 4])
+    ensures
+        bytes@ == spec_u32_to_le_bytes(x),
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u32>::to_be_bytes ](x: u32) -> (bytes: [u8; 4])
+    ensures
+        bytes@ == spec_u32_to_le_bytes(x).reverse(),
+    opens_invariants none
+    no_unwind
+;
+
+/// The value of `spec_u64_from_le_bytes(s)` as a sum of its bytes.
+pub proof fn lemma_spec_u64_from_le_bytes_value(s: Seq<u8>)
+    requires
+        s.len() == 8,
+    ensures
+        spec_u64_from_le_bytes(s) == s[0] + s[1] * 0x100 + s[2] * 0x10000 + s[3] * 0x1000000 + s[4]
+            * 0x100000000 + s[5] * 0x10000000000 + s[6] * 0x1000000000000 + s[7]
+            * 0x100000000000000,
+{
+    let s0 = s[0] as u64;
+    let s1 = s[1] as u64;
+    let s2 = s[2] as u64;
+    let s3 = s[3] as u64;
+    let s4 = s[4] as u64;
+    let s5 = s[5] as u64;
+    let s6 = s[6] as u64;
+    let s7 = s[7] as u64;
+    #[verusfmt::skip]
+    assert(
+        (s0 < 256 && s1 < 256 && s2 < 256 && s3 < 256 && s4 < 256 && s5 < 256 && s6 < 256 && s7 < 256) ==>
+            s0 | s1 << 8 | s2 << 16 | s3 << 24 | s4 << 32 | s5 << 40 | s6 << 48 | s7 << 56 ==
+            (s0 + s1 * 0x100 + s2 * 0x10000 + s3 * 0x1000000 + s4 * 0x100000000 + s5 * 0x10000000000 + s6 * 0x1000000000000 + s7 * 0x100000000000000) as u64
+    ) by (bit_vector);
+}
+
+/// The bytes of `spec_u64_to_le_bytes(x)` in terms of division and remainder.
+pub proof fn lemma_spec_u64_to_le_bytes_value(x: u64)
+    ensures
+        spec_u64_to_le_bytes(x) == seq![
+            (x % 0x100) as u8,
+            (x / 0x100 % 0x100) as u8,
+            (x / 0x10000 % 0x100) as u8,
+            (x / 0x1000000 % 0x100) as u8,
+            (x / 0x100000000 % 0x100) as u8,
+            (x / 0x10000000000 % 0x100) as u8,
+            (x / 0x1000000000000 % 0x100) as u8,
+            (x / 0x100000000000000) as u8,
+        ],
+{
+    #[verusfmt::skip]
+    assert(
+        (x & 0xff) == x % 0x100 &&
+        ((x >> 8) & 0xff) == x / 0x100 % 0x100 &&
+        ((x >> 16) & 0xff) == x / 0x10000 % 0x100 &&
+        ((x >> 24) & 0xff) == x / 0x1000000 % 0x100 &&
+        ((x >> 32) & 0xff) == x / 0x100000000 % 0x100 &&
+        ((x >> 40) & 0xff) == x / 0x10000000000 % 0x100 &&
+        ((x >> 48) & 0xff) == x / 0x1000000000000 % 0x100 &&
+        ((x >> 56) & 0xff) == x / 0x100000000000000
+    ) by (bit_vector);
+}
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u64>::from_be_bytes ](bytes: [u8; 8]) -> u64
+    returns
+        spec_u64_from_le_bytes(bytes@.reverse()),
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u64>::to_le_bytes ](x: u64) -> (bytes: [u8; 8])
+    ensures
+        bytes@ == spec_u64_to_le_bytes(x),
+    opens_invariants none
+    no_unwind
+;
+
+#[cfg(not(verus_verify_core))]
+pub assume_specification[ <u64>::to_be_bytes ](x: u64) -> (bytes: [u8; 8])
+    ensures
+        bytes@ == spec_u64_to_le_bytes(x).reverse(),
+    opens_invariants none
+    no_unwind
+;
 
 // Conversion between u128 and little-endian byte sequences
 pub closed spec fn spec_u128_to_le_bytes(x: u128) -> Seq<u8> {
