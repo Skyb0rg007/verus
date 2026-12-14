@@ -451,4 +451,55 @@ pub assume_specification<T>[ Option::get_or_insert ](option: &mut Option<T>, val
         *final(option) == Some(*final(res)),
 ;
 
+// map_or
+pub assume_specification<T, U, F: FnOnce(T) -> U>[ Option::<T>::map_or ](
+    option: Option<T>,
+    default: U,
+    f: F,
+) -> (res: U)
+    requires
+        option is Some ==> f.requires((option->0,)),
+    ensures
+        option is Some ==> f.ensures((option->0,), res),
+        option is None ==> res == default,
+;
+
+// map_or_else
+pub assume_specification<T, U, D: FnOnce() -> U, F: FnOnce(T) -> U>[ Option::<T>::map_or_else ](
+    option: Option<T>,
+    default: D,
+    f: F,
+) -> (res: U)
+    requires
+        option is None ==> default.requires(()),
+        option is Some ==> f.requires((option->0,)),
+    ensures
+        option is None ==> default.ensures((), res),
+        option is Some ==> f.ensures((option->0,), res),
+;
+
+// is_some_and
+pub assume_specification<T, F: FnOnce(T) -> bool>[ Option::<T>::is_some_and ](
+    option: Option<T>,
+    f: F,
+) -> (res: bool)
+    requires
+        option is Some ==> f.requires((option->0,)),
+    ensures
+        option is None ==> !res,
+        option is Some ==> f.ensures((option->0,), res),
+;
+
+// is_none_or
+pub assume_specification<T, F: FnOnce(T) -> bool>[ Option::<T>::is_none_or ](
+    option: Option<T>,
+    f: F,
+) -> (res: bool)
+    requires
+        option is Some ==> f.requires((option->0,)),
+    ensures
+        option is None ==> res,
+        option is Some ==> f.ensures((option->0,), res),
+;
+
 } // verus!

@@ -260,3 +260,120 @@ test_verify_one_file! {
         }
     } => Err(e) => assert_one_fails(e)
 }
+
+test_verify_one_file! {
+    #[test] test_map_or_is_some_and_is_none_or verus_code! {
+        use vstd::prelude::*;
+
+        fn map_or(a: Option<u8>) -> (r: u8)
+            ensures
+                a is None ==> r == 0,
+                a is Some ==> r == a->0,
+        {
+            a.map_or(0, |x: u8| -> (y: u8) ensures y == x { x })
+        }
+
+        fn map_or_plain(a: Option<u8>) -> u8 {
+            a.map_or(0, |x: u8| x)
+        }
+
+        fn map_or_else(a: Option<u8>) -> (r: u16)
+            ensures
+                a is None ==> r == 7,
+                a is Some ==> r == a->0 as u16 + 1,
+        {
+            a.map_or_else(|| -> (y: u16) ensures y == 7 { 7 }, |x: u8| -> (y: u16)
+                ensures y == x as u16 + 1
+            { x as u16 + 1 })
+        }
+
+        fn is_none_or(a: Option<u8>) -> (r: bool)
+            ensures r == (a is None || a->0 == 0),
+        {
+            a.is_none_or(|x: u8| -> (b: bool) ensures b == (x == 0) { x == 0 })
+        }
+
+        fn is_some_and(a: Option<u8>) -> (r: bool)
+            ensures r == (a is Some && a->0 == 0),
+        {
+            a.is_some_and(|x: u8| -> (b: bool) ensures b == (x == 0) { x == 0 })
+        }
+
+        fn requires_passed(a: Option<u8>)
+            requires a is Some ==> a->0 < 10,
+        {
+            let r = a.map_or(0, |x: u8| -> (y: u8)
+                requires x < 10
+                ensures y == x + 1
+            { x + 1 });
+            assert(a is Some ==> r == a->0 + 1);
+        }
+    } => Ok(())
+}
+
+test_verify_one_file! {
+    #[test] test_map_or_is_some_and_is_none_or_fails verus_code! {
+        use vstd::prelude::*;
+
+        fn map_or_default(a: Option<u8>) {
+            let r = a.map_or(0, |x: u8| -> (y: u8) ensures y == x { x });
+            assert(r == 0); // FAILS
+        }
+
+        fn is_none_or_none_false() {
+            let a: Option<u8> = None;
+            let r = a.is_none_or(|x: u8| -> (b: bool) ensures b == (x == 0) { x == 0 });
+            assert(!r); // FAILS
+        }
+
+        fn is_some_and_none_true() {
+            let a: Option<u8> = None;
+            let r = a.is_some_and(|x: u8| -> (b: bool) ensures b == (x == 0) { x == 0 });
+            assert(r); // FAILS
+        }
+
+        fn map_or_requires(a: Option<u8>) {
+            let r = a.map_or(0, |x: u8| -> (y: u8) requires x < 10 { x + 1 }); // FAILS
+        }
+
+        fn map_or_else_default(a: Option<u8>)
+            requires a is None,
+        {
+            let r = a.map_or_else(|| -> (y: u8) ensures y == 7 { 7 }, |x: u8| x);
+            assert(r == 0); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 5)
+}
+
+test_verify_one_file! {
+    #[test] test_bool_then_some verus_code! {
+        use vstd::prelude::*;
+
+        fn then_some(b: bool) -> (r: Option<u8>)
+            ensures r == (if b { Some(1u8) } else { None }),
+        {
+            b.then_some(1)
+        }
+
+        fn then_some_in_spec(b: bool) {
+            let r = b.then_some(3u8);
+            assert(r == b.then_some(3u8));
+        }
+    } => Ok(())
+}
+
+test_verify_one_file! {
+    #[test] test_bool_then_some_fails verus_code! {
+        use vstd::prelude::*;
+
+        fn then_some_false() {
+            let r = false.then_some(1u8);
+            assert(r is Some); // FAILS
+        }
+
+        fn then_some_true() {
+            let r = true.then_some(1u8);
+            assert(r == Some(2u8)); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 2)
+}

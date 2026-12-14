@@ -238,6 +238,22 @@ pub assume_specification<T, F: FnOnce() -> T>[ bool::then ](b: bool, f: F) -> (r
         },
 ;
 
+#[verifier::inline]
+pub open spec fn spec_then_some<T>(b: bool, t: T) -> Option<T> {
+    if b {
+        Some(t)
+    } else {
+        None
+    }
+}
+
+#[verifier::when_used_as_spec(spec_then_some)]
+pub assume_specification<T>[ bool::then_some ](b: bool, t: T) -> (res: Option<T>)
+    ensures
+        res == spec_then_some(b, t),
+    no_unwind
+;
+
 pub assume_specification<T> [core::hint::must_use] (value: T) -> (ret: T)
     ensures
         ret == value,
