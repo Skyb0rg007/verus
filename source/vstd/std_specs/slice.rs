@@ -689,6 +689,38 @@ pub assume_specification<T> [ <[T]>::split_first_mut ](slice: &mut [T]) -> (ret:
     no_unwind
 ;
 
+pub assume_specification<T, const N: usize> [ <[T]>::first_chunk::<N> ](slice: &[T]) -> (ret: Option<&[T; N]>)
+    ensures
+        slice.len() < N ==> ret.is_none(),
+        slice.len() >= N ==> (ret matches Some(a) && a@ == slice@[..N as int]),
+    no_unwind
+;
+
+pub assume_specification<T, const N: usize> [ <[T]>::split_first_chunk::<N> ](slice: &[T]) -> (ret: Option<(&[T; N], &[T])>)
+    ensures
+        slice.len() < N ==> ret.is_none(),
+        slice.len() >= N ==> (ret matches Some((a, b))
+            && a@ == slice@[..N as int]
+            && b@ == slice@[N as int..]),
+    no_unwind
+;
+
+pub assume_specification<T, const N: usize> [ <[T]>::last_chunk::<N> ](slice: &[T]) -> (ret: Option<&[T; N]>)
+    ensures
+        slice.len() < N ==> ret.is_none(),
+        slice.len() >= N ==> (ret matches Some(a) && a@ == slice@[slice.len() - N..]),
+    no_unwind
+;
+
+pub assume_specification<T, const N: usize> [ <[T]>::split_last_chunk::<N> ](slice: &[T]) -> (ret: Option<(&[T], &[T; N])>)
+    ensures
+        slice.len() < N ==> ret.is_none(),
+        slice.len() >= N ==> (ret matches Some((a, b))
+            && a@ == slice@[..slice.len() - N]
+            && b@ == slice@[slice.len() - N..]),
+    no_unwind
+;
+
 /// Copy the contents of `src` into `dst`, which must have the same length.
 pub assume_specification<T: Copy>[ <[T]>::copy_from_slice ](dst: &mut [T], src: &[T])
     requires

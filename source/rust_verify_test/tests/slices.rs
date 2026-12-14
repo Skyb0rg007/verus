@@ -1120,6 +1120,94 @@ test_verify_one_file! {
     } => Err(err) => assert_one_fails(err)
 }
 
+test_verify_one_file! {
+    #[test] test_first_last_chunk verus_code! {
+        use vstd::prelude::*;
+
+        fn pair(s: &[u8]) -> (r: Option<(u8, u8)>)
+            ensures
+                s@.len() < 2 ==> r is None,
+                s@.len() >= 2 ==> r == Some((s@[0], s@[1])),
+        {
+            if let Some((a, b)) = s.split_first_chunk::<2>() {
+                assert(b@ == s@.subrange(2, s@.len() as int));
+                Some((a[0], a[1]))
+            } else {
+                None
+            }
+        }
+
+        fn first(s: &[u8])
+            requires s@.len() == 5,
+        {
+            let a = s.first_chunk::<3>().unwrap();
+            assert(a@ == s@.subrange(0, 3));
+            let n = s.first_chunk::<6>();
+            assert(n.is_none());
+            let z = s.first_chunk::<0>();
+            assert(z matches Some(z) && z@.len() == 0);
+        }
+
+        fn last(s: &[u8])
+            requires s@.len() == 5,
+        {
+            let a = s.last_chunk::<3>().unwrap();
+            assert(a@ == s@.subrange(2, 5));
+            assert(a[0] == s[2]);
+            let n = s.last_chunk::<6>();
+            assert(n.is_none());
+            let (rest, b) = s.split_last_chunk::<2>().unwrap();
+            assert(rest@ == s@.subrange(0, 3));
+            assert(b@ == s@.subrange(3, 5));
+            let n = s.split_last_chunk::<6>();
+            assert(n.is_none());
+            let n = s.split_first_chunk::<6>();
+            assert(n.is_none());
+        }
+    } => Ok(())
+}
+
+test_verify_one_file! {
+    #[test] test_first_last_chunk_fails verus_code! {
+        use vstd::prelude::*;
+
+        fn short(s: &[u8])
+            requires s@.len() == 1,
+        {
+            let a = s.first_chunk::<2>();
+            assert(a is Some); // FAILS
+        }
+
+        fn wrong_first(s: &[u8])
+            requires s@.len() == 5,
+        {
+            let a = s.first_chunk::<2>().unwrap();
+            assert(a[1] == s[2]); // FAILS
+        }
+
+        fn wrong_rest(s: &[u8])
+            requires s@.len() == 5,
+        {
+            let (a, b) = s.split_first_chunk::<2>().unwrap();
+            assert(b@.len() == 2); // FAILS
+        }
+
+        fn wrong_last(s: &[u8])
+            requires s@.len() == 5,
+        {
+            let a = s.last_chunk::<2>().unwrap();
+            assert(a[0] == s[0]); // FAILS
+        }
+
+        fn wrong_split_last(s: &[u8])
+            requires s@.len() == 5,
+        {
+            let (rest, b) = s.split_last_chunk::<2>().unwrap();
+            assert(rest@.len() == 2); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 5)
+}
+
 test_verify_one_bv_file! {
     #[test] test_slice_starts_with verus_code! {
         use vstd::prelude::*;
