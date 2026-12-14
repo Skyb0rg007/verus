@@ -1007,8 +1007,11 @@ pub enum PatternX {
     /// and ultimately x will have type `&mut T`.
     MutRef(Pattern),
     ImmutRef(Pattern),
-    /// Match against a slice or array
-    Slice(Patterns),
+    /// Match against a slice or array.
+    /// If the usize is Some(i), the pattern has a rest `..` and patterns[i] is the pattern
+    /// for the rest (a wildcard for `..` or a binding for `name @ ..`), whose type is
+    /// the type of the subslice or subarray.
+    Slice(Patterns, Option<usize>),
 }
 
 /// Arms of match expressions

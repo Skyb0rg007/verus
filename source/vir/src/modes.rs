@@ -1170,7 +1170,7 @@ fn add_pattern_rec(
         PatternX::MutRef(sub_pat) => {
             add_pattern_rec(ctxt, record, typing, decls, outer_mode, mode, sub_pat, scrutinee_exec)
         }
-        PatternX::Slice(pats) => {
+        PatternX::Slice(pats, _) => {
             check_match_allowed()?;
             for pat in pats.iter() {
                 add_pattern_rec(

@@ -164,6 +164,23 @@ pub broadcast axiom fn axiom_spec_array_update<T, const N: usize>(array: [T; N],
         0 <= i < N ==> (#[trigger] spec_array_update(array, i, t)@) == array@.update(i, t),
 ;
 
+/// The subarray of length `M` starting at `i`, used for the rest `name @ ..` in array patterns
+#[verifier::external_body]
+#[cfg_attr(verus_keep_ghost, rustc_diagnostic_item = "verus::vstd::array::spec_array_subrange")]
+pub uninterp spec fn spec_array_subrange<T, const N: usize, const M: usize>(
+    array: [T; N],
+    i: int,
+) -> [T; M];
+
+pub broadcast axiom fn axiom_spec_array_subrange<T, const N: usize, const M: usize>(
+    array: [T; N],
+    i: int,
+)
+    ensures
+        0 <= i && i + M <= N ==> (#[trigger] spec_array_subrange::<T, N, M>(array, i)@)
+            == array@.subrange(i, i + M),
+;
+
 pub broadcast axiom fn axiom_array_has_resolved<T, const N: usize>(array: [T; N], i: int)
     ensures
         0 <= i < N ==> #[trigger] has_resolved::<[T; N]>(array) ==> has_resolved(
@@ -208,6 +225,7 @@ pub broadcast group group_array_axioms {
     axiom_spec_array_fill_for_copy_type,
     axiom_array_ext_equal,
     axiom_spec_array_update,
+    axiom_spec_array_subrange,
     axiom_array_has_resolved,
     axiom_array_decreases_to_seq,
     lemma_array_index_decreases,

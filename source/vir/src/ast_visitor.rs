@@ -945,9 +945,9 @@ pub(crate) trait AstVisitor<R: Returner, Err, Scope: Scoper> {
                 let p = self.visit_pattern(p)?;
                 R::ret(|| pattern_new(PatternX::MutRef(R::get(p))))
             }
-            PatternX::Slice(patterns) => {
+            PatternX::Slice(patterns, rest) => {
                 let ps = self.visit_patterns(patterns)?;
-                R::ret(|| pattern_new(PatternX::Slice(R::get_vec_a(ps))))
+                R::ret(|| pattern_new(PatternX::Slice(R::get_vec_a(ps), *rest)))
             }
         }
     }
@@ -1673,7 +1673,7 @@ fn insert_pattern_vars(map: &mut VisitorScopeMap, pattern: &Pattern, init: bool)
         PatternX::MutRef(pat1) | PatternX::ImmutRef(pat1) => {
             insert_pattern_vars(map, pat1, init);
         }
-        PatternX::Slice(pats) => {
+        PatternX::Slice(pats, _) => {
             for pat in pats.iter() {
                 insert_pattern_vars(map, pat, init);
             }

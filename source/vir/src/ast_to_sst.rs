@@ -4452,18 +4452,31 @@ fn place_is_simple(place: &Place) -> bool {
         PlaceX::Index(p, i, _k, bounds_check) => {
             // An Index with no bounds check could show up from an Assert added
             // by ast_simplify, so we need to allow this in order to generate a pure Exp
-            let index_is_simple = match &i.x {
-                ExprX::Const(_) => true,
-                ExprX::Var(_) => true,
-                ExprX::ReadPlace(place, _) => match &place.x {
-                    PlaceX::Local(_) => true,
-                    _ => false,
-                },
-                _ => false,
-            };
-            matches!(bounds_check, BoundsCheck::Allow) && index_is_simple && place_is_simple(p)
+            matches!(bounds_check, BoundsCheck::Allow) && index_is_simple(i) && place_is_simple(p)
         }
         PlaceX::UserDefinedTypInvariantObligation(..) => false,
+    }
+}
+
+/// Index expressions that can be lowered to a pure Exp without any Stms.
+/// Besides constants and variables, this includes the indices `len - k`
+/// that slice patterns with a rest `..` use for the elements after the rest.
+fn index_is_simple(i: &Expr) -> bool {
+    match &i.x {
+        ExprX::Const(_) => true,
+        ExprX::Var(_) => true,
+        ExprX::ReadPlace(place, _) => match &place.x {
+            PlaceX::Local(_) => true,
+            _ => false,
+        },
+        ExprX::Unary(UnaryOp::Length(_), e) => match &e.x {
+            ExprX::ReadPlace(place, _) => place_is_simple(place),
+            _ => false,
+        },
+        ExprX::Binary(BinaryOp::Arith(ArithOp::Sub(OverflowBehavior::Allow)), e1, e2) => {
+            index_is_simple(e1) && index_is_simple(e2)
+        }
+        _ => false,
     }
 }
 

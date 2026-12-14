@@ -624,6 +624,14 @@ pub fn fn_slice_update() -> Fun {
     fun!(CrateId::Vstd => "slice"; "spec_slice_update")
 }
 
+pub fn fn_slice_subrange() -> Fun {
+    fun!(CrateId::Vstd => "slice"; "spec_slice_subrange")
+}
+
+pub fn fn_array_subrange() -> Fun {
+    fun!(CrateId::Vstd => "array"; "spec_array_subrange")
+}
+
 pub fn fn_array_update() -> Fun {
     fun!(CrateId::Vstd => "array"; "spec_array_update")
 }

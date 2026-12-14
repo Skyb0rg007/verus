@@ -1018,16 +1018,30 @@ pub(crate) fn pattern_to_vir_unadjusted<'tcx>(
                 Mutability::Mut => PatternX::MutRef(subpattern),   // '&mut' pattern
             }
         }
-        PatKind::Slice(pats, inner, suffix) => {
-            if inner.is_some() || suffix.len() > 0 {
-                unsupported_err!(pat.span, "slice patterns with `..`", pat);
-            }
+        PatKind::Slice(prefix, rest, suffix) => {
             let mut patterns = vec![];
-            for pat in pats.iter() {
-                let pattern = pattern_to_vir(bctx, pat)?;
-                patterns.push(pattern);
+            for pat in prefix.iter() {
+                patterns.push(pattern_to_vir(bctx, pat)?);
             }
-            PatternX::Slice(Arc::new(patterns))
+            let rest_idx = match rest {
+                None => None,
+                Some(rest) => {
+                    let rest_pattern = pattern_to_vir(bctx, rest)?;
+                    if vir::patterns::pattern_find_mut_binding(&rest_pattern).is_some() {
+                        unsupported_err!(
+                            rest.span,
+                            "a mutable reference to the rest of a slice pattern",
+                            rest
+                        );
+                    }
+                    patterns.push(rest_pattern);
+                    Some(prefix.len())
+                }
+            };
+            for pat in suffix.iter() {
+                patterns.push(pattern_to_vir(bctx, pat)?);
+            }
+            PatternX::Slice(Arc::new(patterns), rest_idx)
         }
         PatKind::Never => unsupported_err!(pat.span, "never patterns", pat),
         PatKind::Deref(subpat) => {

@@ -2053,7 +2053,7 @@ impl<'a> Builder<'a> {
             PatternX::Or(sub_pat, _) | PatternX::ImmutRef(sub_pat) | PatternX::MutRef(sub_pat) => {
                 self.scope_insert_pattern(sub_pat);
             }
-            PatternX::Slice(patterns) => {
+            PatternX::Slice(patterns, _) => {
                 for p in patterns.iter() {
                     self.scope_insert_pattern(p);
                 }
@@ -2190,7 +2190,7 @@ pub fn pattern_all_bound_vars_with_ownership(
             }
             PatternX::Expr(_) => {}
             PatternX::Range(_, _) => {}
-            PatternX::Slice(patterns) => {
+            PatternX::Slice(patterns, _) => {
                 for p in patterns.iter() {
                     pattern_all_bound_vars_rec(p, out, modes);
                 }
@@ -2295,9 +2295,31 @@ pub(crate) fn moves_and_muts_for_pattern(
                 moves_and_muts_for_pattern_rec(sub_pat, projs, out, datatypes, modes, errors);
                 projs.pop();
             }
-            PatternX::Slice(sub_patterns) => {
+            PatternX::Slice(sub_patterns, rest) => {
                 let (kind, elem_typ) = crate::ast_util::array_kind_of_typ(&pattern.typ);
                 match kind {
+                    ArrayKind::Array if rest.is_some() => {
+                        // The array may be large, so rather than splitting it into
+                        // its elements, treat any move or mutation of a part of it
+                        // as a move or mutation of the whole array
+                        let mut sub_out = vec![];
+                        for sub_pat in sub_patterns.iter() {
+                            moves_and_muts_for_pattern_rec(
+                                sub_pat,
+                                &mut vec![],
+                                &mut sub_out,
+                                datatypes,
+                                modes,
+                                errors,
+                            );
+                        }
+                        if sub_out.iter().any(|(_, by_ref)| *by_ref == ByRef::No) {
+                            out.push((projs.clone(), ByRef::No));
+                        }
+                        if sub_out.iter().any(|(_, by_ref)| *by_ref == ByRef::MutRef) {
+                            out.push((projs.clone(), ByRef::MutRef));
+                        }
+                    }
                     ArrayKind::Array => {
                         for (i, sub_pat) in sub_patterns.iter().enumerate() {
                             let proj = ProjectionTyped::Index(i, elem_typ.clone());
@@ -2356,7 +2378,7 @@ fn check_illegal_muts(
         PatternX::Expr(_e) => {}
         PatternX::Range(_lower, _upper) => {}
         PatternX::ImmutRef(p) | PatternX::MutRef(p) => check_illegal_muts(p, datatypes, errors),
-        PatternX::Slice(pats) => {
+        PatternX::Slice(pats, _) => {
             for p in pats.iter() {
                 check_illegal_muts(p, datatypes, errors);
             }

@@ -198,6 +198,17 @@ pub broadcast axiom fn axiom_spec_slice_index<T>(slice: &[T], i: int)
         0 <= i < spec_slice_len(slice) ==> (#[trigger] spec_slice_index(slice, i)) == slice@[i],
 ;
 
+/// The subslice `slice[i..j]`, used for the rest `name @ ..` in slice patterns
+#[verifier::external_body]
+#[cfg_attr(verus_keep_ghost, rustc_diagnostic_item = "verus::vstd::slice::spec_slice_subrange")]
+pub uninterp spec fn spec_slice_subrange<T>(slice: &[T], i: int, j: int) -> &[T];
+
+pub broadcast axiom fn axiom_spec_slice_subrange<T>(slice: &[T], i: int, j: int)
+    ensures
+        0 <= i <= j <= spec_slice_len(slice) ==> (#[trigger] spec_slice_subrange(slice, i, j)@)
+            == slice@.subrange(i, j),
+;
+
 pub broadcast axiom fn axiom_slice_has_resolved<T>(slice: &[T], i: int)
     ensures
         0 <= i < spec_slice_len(slice) ==> #[trigger] has_resolved_unsized::<[T]>(slice)
@@ -231,6 +242,7 @@ pub broadcast group group_slice_axioms {
     axiom_slice_ext_equal,
     axiom_spec_slice_update,
     axiom_spec_slice_index,
+    axiom_spec_slice_subrange,
     axiom_slice_has_resolved,
     axiom_slice_decreases_to_seq,
     lemma_slice_index_decreases,

@@ -634,16 +634,26 @@ fn traverse_reachable(ctxt: &Ctxt, state: &mut State) {
             };
             let fp = |state: &mut State, _: &mut VisitorScopeMap, pat: &Pattern| {
                 match &pat.x {
-                    PatternX::Slice(..) => match array_kind_of_typ(&pat.typ).0 {
-                        ArrayKind::Array => {
-                            reach_function(ctxt, state, &fn_array_update());
+                    PatternX::Slice(patterns, rest) => {
+                        let rest_bound =
+                            rest.is_some_and(|r| !matches!(patterns[r].x, PatternX::Wildcard));
+                        match array_kind_of_typ(&pat.typ).0 {
+                            ArrayKind::Array => {
+                                reach_function(ctxt, state, &fn_array_update());
+                                if rest_bound {
+                                    reach_function(ctxt, state, &fn_array_subrange());
+                                }
+                            }
+                            ArrayKind::Slice => {
+                                reach_function(ctxt, state, &fn_slice_index());
+                                reach_function(ctxt, state, &fn_slice_update());
+                                reach_function(ctxt, state, &fn_slice_len());
+                                if rest_bound {
+                                    reach_function(ctxt, state, &fn_slice_subrange());
+                                }
+                            }
                         }
-                        ArrayKind::Slice => {
-                            reach_function(ctxt, state, &fn_slice_index());
-                            reach_function(ctxt, state, &fn_slice_update());
-                            reach_function(ctxt, state, &fn_slice_len());
-                        }
-                    },
+                    }
                     _ => {}
                 }
                 Ok(pat.clone())

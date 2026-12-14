@@ -204,36 +204,115 @@ fn pattern_to_exprs_rec(
                 SpannedTyped::new(&sub_pat.span, &sub_pat.typ, PlaceX::DerefMut(place.clone()));
             pattern_to_exprs_rec(ctx, sub_pat, &deref_place, bindings, in_immut)
         }
-        PatternX::Slice(patterns) => {
+        PatternX::Slice(patterns, rest) => {
             let (kind, elem_typ) = array_kind_of_typ(&pattern.typ);
+            let n_fixed = patterns.len() - if rest.is_some() { 1 } else { 0 };
+            let len = SpannedTyped::new(
+                &pattern.span,
+                &int_typ(),
+                ExprX::Unary(UnaryOp::Length(kind), read_place(&place)),
+            );
 
             let mut conjuncts = vec![];
 
             // If it's a slice, we need to test the length
             if kind == ArrayKind::Slice {
-                let actual_len = SpannedTyped::new(
-                    &pattern.span,
-                    &int_typ(),
-                    ExprX::Unary(UnaryOp::Length(ArrayKind::Slice), read_place(&place)),
-                );
-                let expected_len = mk_int_lit_from_usize(&pattern.span, patterns.len());
-                conjuncts.push(mk_eq(&pattern.span, &actual_len, &expected_len));
+                let expected_len = mk_int_lit_from_usize(&pattern.span, n_fixed);
+                conjuncts.push(match rest {
+                    None => mk_eq(&pattern.span, &len, &expected_len),
+                    Some(_) => mk_ineq(&pattern.span, &len, &expected_len, InequalityOp::Ge),
+                });
             }
 
             for (i, p) in patterns.iter().enumerate() {
-                let idx = mk_int_lit_from_usize(&p.span, i);
-                let index_place = SpannedTyped::new(
-                    &p.span,
-                    &elem_typ,
-                    PlaceX::Index(place.clone(), idx, kind, BoundsCheck::Allow),
-                );
-                let pattern_test = pattern_to_exprs_rec(ctx, p, &index_place, bindings, in_immut)?;
+                let sub_place = match rest {
+                    Some(r) if i == *r => {
+                        if matches!(p.x, PatternX::Wildcard) {
+                            continue;
+                        }
+                        let n_suffix = patterns.len() - r - 1;
+                        slice_rest_place(&pattern.span, &place, kind, *r, n_suffix, &len, &p.typ)
+                    }
+                    _ => {
+                        let idx = match rest {
+                            Some(r) if i > *r => {
+                                // index from the end: len - (patterns.len() - i)
+                                let from_end = mk_int_lit_from_usize(&p.span, patterns.len() - i);
+                                SpannedTyped::new(
+                                    &p.span,
+                                    &int_typ(),
+                                    ExprX::Binary(
+                                        BinaryOp::Arith(ArithOp::Sub(OverflowBehavior::Allow)),
+                                        len.clone(),
+                                        from_end,
+                                    ),
+                                )
+                            }
+                            _ => mk_int_lit_from_usize(&p.span, i),
+                        };
+                        SpannedTyped::new(
+                            &p.span,
+                            &elem_typ,
+                            PlaceX::Index(place.clone(), idx, kind, BoundsCheck::Allow),
+                        )
+                    }
+                };
+                let pattern_test = pattern_to_exprs_rec(ctx, p, &sub_place, bindings, in_immut)?;
                 conjuncts.push(pattern_test);
             }
 
             Ok(conjoin(&pattern.span, &conjuncts))
         }
     }
+}
+
+/// The place of the subslice or subarray matched by the rest `..` in a slice pattern
+/// with `n_prefix` patterns before the rest and `n_suffix` after it
+fn slice_rest_place(
+    span: &Span,
+    place: &Place,
+    kind: ArrayKind,
+    n_prefix: usize,
+    n_suffix: usize,
+    len: &Expr,
+    rest_typ: &Typ,
+) -> Place {
+    let attrs = CallTargetAttrs {
+        autospec: AutospecUsage::Final,
+        const_var: false,
+        assume_external_allowed: false,
+    };
+    let start = mk_int_lit_from_usize(span, n_prefix);
+    let (fun, typ_args, args) = match (kind, &*crate::ast_util::undecorate_typ(&place.typ)) {
+        (ArrayKind::Slice, TypX::Primitive(Primitive::Slice, ts)) => {
+            let end = SpannedTyped::new(
+                span,
+                &int_typ(),
+                ExprX::Binary(
+                    BinaryOp::Arith(ArithOp::Sub(OverflowBehavior::Allow)),
+                    len.clone(),
+                    mk_int_lit_from_usize(span, n_suffix),
+                ),
+            );
+            (crate::def::fn_slice_subrange(), ts.clone(), vec![read_place(place), start, end])
+        }
+        (ArrayKind::Array, TypX::Primitive(Primitive::Array, ts)) => {
+            let rest_len = match &*crate::ast_util::undecorate_typ(rest_typ) {
+                TypX::Primitive(Primitive::Array, rts) => rts[1].clone(),
+                _ => panic!("expected the rest of an array pattern to be an array"),
+            };
+            let typ_args = Arc::new(vec![ts[0].clone(), ts[1].clone(), rest_len]);
+            (crate::def::fn_array_subrange(), typ_args, vec![read_place(place), start])
+        }
+        _ => panic!("expected slice or array type"),
+    };
+    let call = ExprX::Call {
+        target: CallTarget::Fun(CallTargetKind::Static, fun, typ_args, Arc::new(vec![]), attrs),
+        args: Arc::new(args),
+        post_args: None,
+        body: None,
+    };
+    PlaceX::spec_temporary(SpannedTyped::new(span, rest_typ, call))
 }
 
 pub fn pattern_find_mut_binding(pattern: &Pattern) -> Option<Span> {
@@ -276,7 +355,7 @@ pub fn pattern_find_mut_binding(pattern: &Pattern) -> Option<Span> {
         PatternX::Expr(_e) => None,
         PatternX::Range(_lower, _upper) => None,
         PatternX::ImmutRef(p) | PatternX::MutRef(p) => pattern_find_mut_binding(p),
-        PatternX::Slice(patterns) => {
+        PatternX::Slice(patterns, _) => {
             for p in patterns.iter() {
                 match pattern_find_mut_binding(p) {
                     s @ Some(_) => {
@@ -306,7 +385,7 @@ pub(crate) fn pattern_has_or(pattern: &Pattern) -> bool {
         PatternX::Expr(_e) => false,
         PatternX::Range(_lower, _upper) => false,
         PatternX::ImmutRef(p) | PatternX::MutRef(p) => pattern_has_or(p),
-        PatternX::Slice(patterns) => patterns.iter().any(|p| pattern_has_or(p)),
+        PatternX::Slice(patterns, _) => patterns.iter().any(|p| pattern_has_or(p)),
     }
 }
 
@@ -330,8 +409,12 @@ pub(crate) fn definitely_irrefutable(
         PatternX::Expr(_e) => false,
         PatternX::Range(_lower, _upper) => false,
         PatternX::ImmutRef(p) | PatternX::MutRef(p) => definitely_irrefutable(p, datatypes),
-        PatternX::Slice(patterns) => match array_kind_of_typ(&pattern.typ).0 {
-            ArrayKind::Slice => false,
+        PatternX::Slice(patterns, rest) => match array_kind_of_typ(&pattern.typ).0 {
+            ArrayKind::Slice => {
+                rest.is_some()
+                    && patterns.len() == 1
+                    && definitely_irrefutable(&patterns[0], datatypes)
+            }
             ArrayKind::Array => patterns.iter().all(|p| definitely_irrefutable(p, datatypes)),
         },
     }
