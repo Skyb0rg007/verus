@@ -2561,6 +2561,399 @@ pub(crate) fn expr_cast_enum_int_to_vir<'tcx>(
     return Ok(mk_expr(ExprX::Match(place_vir, Arc::new(vir_arms), false))?);
 }
 
+/// A conjunct of an `if` or `while` condition, or of a match guard, that contains `let`s
+enum CondConjunct<'a, 'tcx> {
+    Bool(&'a Expr<'tcx>),
+    Let(&'a Expr<'tcx>, &'a LetExpr<'tcx>),
+}
+
+/// Splits a condition like `a && let P = e && b` into its conjuncts,
+/// or returns None if the condition has no `let`
+fn cond_let_chain<'a, 'tcx>(cond: &'a Expr<'tcx>) -> Option<Vec<CondConjunct<'a, 'tcx>>> {
+    fn flatten<'a, 'tcx>(e: &'a Expr<'tcx>, out: &mut Vec<CondConjunct<'a, 'tcx>>) {
+        let e = e.peel_drop_temps();
+        match &e.kind {
+            ExprKind::Binary(Spanned { node: BinOpKind::And, .. }, lhs, rhs) => {
+                flatten(lhs, out);
+                flatten(rhs, out);
+            }
+            ExprKind::Let(let_expr) => out.push(CondConjunct::Let(e, let_expr)),
+            _ => out.push(CondConjunct::Bool(e)),
+        }
+    }
+    let mut conjuncts = Vec::new();
+    flatten(cond, &mut conjuncts);
+    conjuncts.iter().any(|c| matches!(c, CondConjunct::Let(..))).then_some(conjuncts)
+}
+
+/// The number of places where the conjuncts can fail,
+/// counting each run of consecutive boolean conjuncts once
+fn cond_let_chain_failure_points(conjuncts: &[CondConjunct]) -> usize {
+    let mut n = 0;
+    for (i, c) in conjuncts.iter().enumerate() {
+        match c {
+            CondConjunct::Let(..) => n += 1,
+            CondConjunct::Bool(_)
+                if i == 0 || matches!(conjuncts[i - 1], CondConjunct::Let(..)) =>
+            {
+                n += 1
+            }
+            CondConjunct::Bool(_) => {}
+        }
+    }
+    n
+}
+
+/// Lowers `conjuncts` to nested `if`s and `match`es of type `typ`.
+/// `then_body` is called once, for the innermost position, where all conjuncts hold
+/// and all the patterns' bindings are in scope.
+/// `else_body` is called once for each position where a conjunct fails.
+fn cond_let_chain_to_vir<'tcx>(
+    bctx: &BodyCtxt<'tcx>,
+    conjuncts: &[CondConjunct<'_, 'tcx>],
+    typ: &Typ,
+    then_body: &mut dyn FnMut() -> Result<vir::ast::Expr, VirErr>,
+    else_body: &mut dyn FnMut(Span) -> Result<vir::ast::Expr, VirErr>,
+) -> Result<vir::ast::Expr, VirErr> {
+    let true_guard =
+        |span: Span| bctx.spanned_typed_new(span, &bool_typ(), ExprX::Const(Constant::Bool(true)));
+    match conjuncts.first() {
+        None => then_body(),
+        Some(CondConjunct::Bool(first)) => {
+            let n = conjuncts.iter().take_while(|c| matches!(c, CondConjunct::Bool(_))).count();
+            let mut cond = expr_to_vir_consume(bctx, first)?;
+            let mut span = first.span;
+            for c in &conjuncts[1..n] {
+                let CondConjunct::Bool(e) = c else { unreachable!() };
+                let rhs = expr_to_vir_consume(bctx, e)?;
+                span = span.to(e.span);
+                cond = bctx.spanned_typed_new(
+                    span,
+                    &bool_typ(),
+                    ExprX::Logical(vir::ast::LogicalOp::And, cond, rhs),
+                );
+            }
+            let thn = cond_let_chain_to_vir(bctx, &conjuncts[n..], typ, then_body, else_body)?;
+            let els = else_body(span)?;
+            Ok(bctx.spanned_typed_new(span, typ, ExprX::If(cond, thn, Some(els))))
+        }
+        Some(CondConjunct::Let(let_expr, LetExpr { pat, init, .. })) => {
+            let vir_place = expr_to_vir_place(bctx, init)?;
+            let vir_place = simplify_place_by_cancelling(&vir_place);
+            let pattern = pattern_to_vir(bctx, pat)?;
+            let wildcard = bctx.spanned_typed_new(pat.span, &pattern.typ, PatternX::Wildcard);
+            let thn = cond_let_chain_to_vir(bctx, &conjuncts[1..], typ, then_body, else_body)?;
+            let els = else_body(let_expr.span)?;
+            let arms = vec![
+                bctx.spanned_new(
+                    let_expr.span,
+                    ArmX { pattern, guard: true_guard(init.span), body: thn },
+                ),
+                bctx.spanned_new(
+                    let_expr.span,
+                    ArmX { pattern: wildcard, guard: true_guard(init.span), body: els },
+                ),
+            ];
+            Ok(bctx.spanned_typed_new(
+                let_expr.span,
+                typ,
+                ExprX::Match(vir_place, Arc::new(arms), false),
+            ))
+        }
+    }
+}
+
+/// Can `e` be translated to VIR more than once?
+/// (Labels, loops and invariant blocks are registered by HirId when translated.)
+fn can_translate_twice<'tcx>(bctx: &BodyCtxt<'tcx>, e: &'tcx Expr<'tcx>) -> bool {
+    struct Scan<'a, 'tcx> {
+        bctx: &'a BodyCtxt<'tcx>,
+        ok: bool,
+    }
+    impl<'a, 'tcx> rustc_hir::intravisit::Visitor<'tcx> for Scan<'a, 'tcx> {
+        type NestedFilter = rustc_middle::hir::nested_filter::OnlyBodies;
+        fn maybe_tcx(&mut self) -> TyCtxt<'tcx> {
+            self.bctx.ctxt.tcx
+        }
+        fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
+            match &e.kind {
+                ExprKind::Loop(..) | ExprKind::Block(_, Some(_)) => self.ok = false,
+                ExprKind::Block(..)
+                    if !matches!(is_invariant_block(self.bctx, e), Ok(false))
+                        || !matches!(is_open_au_block(self.bctx, e), Ok(false)) =>
+                {
+                    self.ok = false
+                }
+                _ => rustc_hir::intravisit::walk_expr(self, e),
+            }
+        }
+    }
+    let mut scan = Scan { bctx, ok: true };
+    rustc_hir::intravisit::Visitor::visit_expr(&mut scan, e);
+    scan.ok
+}
+
+/// `if` with a condition that contains `let`s
+fn if_let_chain_to_vir<'tcx>(
+    bctx: &BodyCtxt<'tcx>,
+    expr: &Expr<'tcx>,
+    conjuncts: &[CondConjunct<'_, 'tcx>],
+    lhs: &'tcx Expr<'tcx>,
+    rhs: Option<&'tcx Expr<'tcx>>,
+) -> Result<vir::ast::Expr, VirErr> {
+    let typ = typ_of_node_unadjusted(bctx, expr.span, &expr.hir_id)?;
+    let unit_block = |span: Span| {
+        Ok(bctx.spanned_typed_new(
+            span,
+            &vir::ast_util::unit_typ(),
+            ExprX::Block(Arc::new(vec![]), None),
+        ))
+    };
+    let Some(rhs) = rhs else {
+        return cond_let_chain_to_vir(
+            bctx,
+            conjuncts,
+            &typ,
+            &mut || expr_to_vir_consume(bctx, lhs),
+            &mut |span| unit_block(span),
+        );
+    };
+    if cond_let_chain_failure_points(conjuncts) <= 1 {
+        let mut rhs_vir = Some(expr_to_vir_consume(bctx, rhs)?);
+        return cond_let_chain_to_vir(
+            bctx,
+            conjuncts,
+            &typ,
+            &mut || expr_to_vir_consume(bctx, lhs),
+            &mut |_| Ok(rhs_vir.take().expect("one failure point")),
+        );
+    }
+    if bctx.in_ghost {
+        // Ghost code can't use the breakable block below,
+        // so the else branch is copied to each place where a conjunct can fail
+        if !can_translate_twice(bctx, rhs) {
+            unsupported_err!(
+                rhs.span,
+                "`let` chains in ghost code whose `else` branch contains loops, labeled blocks or invariant blocks"
+            );
+        }
+        return cond_let_chain_to_vir(
+            bctx,
+            conjuncts,
+            &typ,
+            &mut || expr_to_vir_consume(bctx, lhs),
+            &mut |_| expr_to_vir_consume(bctx, rhs),
+        );
+    }
+    // 'l: { if CHAIN { break 'l lhs } rhs }
+    let label = bctx.fresh_anonymous_label();
+    let break_to = |span: Span, value: vir::ast::Expr| {
+        bctx.spanned_typed_new(
+            span,
+            &vir::ast_util::unit_typ(),
+            ExprX::BreakOrContinue { label: label.clone(), value: Some(value), is_break: true },
+        )
+    };
+    let test = cond_let_chain_to_vir(
+        bctx,
+        conjuncts,
+        &vir::ast_util::unit_typ(),
+        &mut || Ok(break_to(lhs.span, expr_to_vir_consume(bctx, lhs)?)),
+        &mut |span| unit_block(span),
+    )?;
+    let rhs_vir = expr_to_vir_consume(bctx, rhs)?;
+    let stmts = vec![bctx.spanned_new(expr.span, StmtX::Expr(test))];
+    let block =
+        bctx.spanned_typed_new(expr.span, &typ, ExprX::Block(Arc::new(stmts), Some(rhs_vir)));
+    Ok(breakable_block(bctx, expr.span, &typ, label.clone(), break_to(expr.span, block)))
+}
+
+fn match_arm_to_vir<'tcx>(
+    bctx: &BodyCtxt<'tcx>,
+    expr: &Expr<'tcx>,
+    arm: &rustc_hir::Arm<'tcx>,
+) -> Result<vir::ast::Arm, VirErr> {
+    let pattern = pattern_to_vir(bctx, &arm.pat)?;
+    let guard = match &arm.guard {
+        None => bctx.spanned_typed_new(expr.span, &bool_typ(), ExprX::Const(Constant::Bool(true))),
+        Some(guard_expr) => expr_to_vir_consume(bctx, guard_expr)?,
+    };
+    let body = expr_to_vir_consume(bctx, &arm.body)?;
+    Ok(bctx.spanned_new(arm.span, ArmX { pattern, guard, body }))
+}
+
+/// Matches `place` against `arms`, some of which have guards with `let`s.
+/// Since a failed guard falls through to the next arm, an arm `P if CHAIN => body`
+/// followed by `rest` becomes
+///   'l: { match place { P => { if CHAIN { break 'l body } } _ => {} } match place { rest } }
+/// or, in ghost code,
+///   match place { P => if CHAIN { body } else { match place { rest } }, _ => match place { rest } }
+/// The guard can't change `place`, so matching it again gives the same result.
+/// `mk_place` translates the scrutinee, which must be a place without side effects,
+/// again for each `match`.
+fn match_let_guards_to_vir<'tcx>(
+    bctx: &BodyCtxt<'tcx>,
+    expr: &Expr<'tcx>,
+    typ: &Typ,
+    mk_place: &dyn Fn() -> Result<Place, VirErr>,
+    arms: &'tcx [rustc_hir::Arm<'tcx>],
+) -> Result<vir::ast::Expr, VirErr> {
+    let has_let_guard = |arm: &rustc_hir::Arm<'tcx>| {
+        arm.guard.is_some_and(|g| cond_let_chain(g.peel_drop_temps()).is_some())
+    };
+    let mk_match = |arms: Vec<vir::ast::Arm>| {
+        Ok(bctx.spanned_typed_new(expr.span, typ, ExprX::Match(mk_place()?, Arc::new(arms), false)))
+    };
+    let unit_block = |span: Span| {
+        Ok(bctx.spanned_typed_new(
+            span,
+            &vir::ast_util::unit_typ(),
+            ExprX::Block(Arc::new(vec![]), None),
+        ))
+    };
+    let true_guard =
+        || bctx.spanned_typed_new(expr.span, &bool_typ(), ExprX::Const(Constant::Bool(true)));
+    let wildcard = |pat_typ: &Typ| bctx.spanned_typed_new(expr.span, pat_typ, PatternX::Wildcard);
+
+    let n_plain = arms.iter().take_while(|arm| !has_let_guard(arm)).count();
+    if n_plain == arms.len() {
+        let vir_arms = slice_vec_map_result(arms, |arm| match_arm_to_vir(bctx, expr, arm))?;
+        return mk_match(vir_arms);
+    }
+    if n_plain > 0 {
+        let mut vir_arms =
+            slice_vec_map_result(&arms[..n_plain], |arm| match_arm_to_vir(bctx, expr, arm))?;
+        let rest = match_let_guards_to_vir(bctx, expr, typ, mk_place, &arms[n_plain..])?;
+        let pat_typ = vir_arms[0].x.pattern.typ.clone();
+        vir_arms.push(bctx.spanned_new(
+            expr.span,
+            ArmX { pattern: wildcard(&pat_typ), guard: true_guard(), body: rest },
+        ));
+        return mk_match(vir_arms);
+    }
+
+    let arm = &arms[0];
+    let rest_arms = &arms[1..];
+    let guard = arm.guard.expect("let guard").peel_drop_temps();
+    let conjuncts = cond_let_chain(guard).expect("let guard");
+    if rest_arms.is_empty() {
+        unsupported_err!(guard.span, "`if let` guards on the last match arm");
+    }
+    let pattern = pattern_to_vir(bctx, &arm.pat)?;
+    if let Some(span) = vir::patterns::pattern_find_mut_binding(&pattern) {
+        return Err(vir::messages::error(
+            &span,
+            "Verus does not currently support a match guard when at least one bound variable is mutably borrowed",
+        ));
+    }
+    let pat_typ = pattern.typ.clone();
+    let can_copy_rest = rest_arms.iter().all(|a| {
+        can_translate_twice(bctx, a.body) && a.guard.is_none_or(|g| can_translate_twice(bctx, g))
+    });
+    if bctx.in_ghost {
+        if !can_copy_rest {
+            unsupported_err!(
+                guard.span,
+                "`if let` guards in ghost code when later match arms contain loops, labeled blocks or invariant blocks"
+            );
+        }
+        let rest = || match_let_guards_to_vir(bctx, expr, typ, mk_place, rest_arms);
+        let body = cond_let_chain_to_vir(
+            bctx,
+            &conjuncts,
+            typ,
+            &mut || expr_to_vir_consume(bctx, &arm.body),
+            &mut |_| rest(),
+        )?;
+        let vir_arms = vec![
+            bctx.spanned_new(arm.span, ArmX { pattern, guard: true_guard(), body }),
+            bctx.spanned_new(
+                expr.span,
+                ArmX { pattern: wildcard(&pat_typ), guard: true_guard(), body: rest()? },
+            ),
+        ];
+        return mk_match(vir_arms);
+    }
+    let label = bctx.fresh_anonymous_label();
+    let break_to = |span: Span, value: vir::ast::Expr| {
+        bctx.spanned_typed_new(
+            span,
+            &vir::ast_util::unit_typ(),
+            ExprX::BreakOrContinue { label: label.clone(), value: Some(value), is_break: true },
+        )
+    };
+    let test = cond_let_chain_to_vir(
+        bctx,
+        &conjuncts,
+        &vir::ast_util::unit_typ(),
+        &mut || Ok(break_to(arm.body.span, expr_to_vir_consume(bctx, &arm.body)?)),
+        &mut |span| unit_block(span),
+    )?;
+    let vir_arms = vec![
+        bctx.spanned_new(arm.span, ArmX { pattern, guard: true_guard(), body: test }),
+        bctx.spanned_new(
+            expr.span,
+            ArmX { pattern: wildcard(&pat_typ), guard: true_guard(), body: unit_block(expr.span)? },
+        ),
+    ];
+    let first = bctx.spanned_typed_new(
+        expr.span,
+        &vir::ast_util::unit_typ(),
+        ExprX::Match(mk_place()?, Arc::new(vir_arms), false),
+    );
+    let rest = match_let_guards_to_vir(bctx, expr, typ, mk_place, rest_arms)?;
+    let stmts = vec![bctx.spanned_new(expr.span, StmtX::Expr(first))];
+    let block = bctx.spanned_typed_new(expr.span, typ, ExprX::Block(Arc::new(stmts), Some(rest)));
+    Ok(breakable_block(bctx, expr.span, typ, label.clone(), break_to(expr.span, block)))
+}
+
+/// Is evaluating `place` free of side effects?
+fn place_is_pure_path(place: &Place) -> bool {
+    match &place.x {
+        PlaceX::Local(_) => true,
+        PlaceX::Field(_, p) | PlaceX::DerefMut(p) | PlaceX::ModeUnwrap(p, _) => {
+            place_is_pure_path(p)
+        }
+        PlaceX::Index(p, idx, _, _) => {
+            place_is_pure_path(p)
+                && match &idx.x {
+                    ExprX::Const(_) | ExprX::Var(_) => true,
+                    ExprX::ReadPlace(p, _) => place_is_pure_path(p),
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// `'label: loop { body }` where `body` always breaks to `label`
+fn breakable_block<'tcx>(
+    bctx: &BodyCtxt<'tcx>,
+    span: Span,
+    typ: &Typ,
+    label: vir::ast::Label,
+    body: vir::ast::Expr,
+) -> vir::ast::Expr {
+    bctx.spanned_typed_new(
+        span,
+        typ,
+        ExprX::Loop {
+            loop_isolation: false,
+            allow_complex_invariants: false,
+            is_for_loop: false,
+            assume_termination: true,
+            label,
+            cond: None,
+            body,
+            invs: Arc::new(vec![]),
+            decrease: Arc::new(vec![]),
+            atomic_call: false,
+            known_no_back_edge: false,
+            source: vir::ast::LoopSource::BreakableBlock,
+        },
+    )
+}
+
 pub(crate) fn expr_to_vir_innermost<'tcx>(
     bctx: &BodyCtxt<'tcx>,
     expr: &Expr<'tcx>,
@@ -2581,39 +2974,6 @@ pub(crate) fn expr_to_vir_innermost<'tcx>(
         check_lit_int(&bctx.ctxt, expr.span, in_negative_literal, i, &typ)?;
         let c = vir::ast_util::const_int_from_u128(i);
         mk_expr(ExprX::Const(c))
-    };
-
-    let cond_let_expr_to_vir_match = |cond: &Expr<'tcx>,
-                                      lhs_body,
-                                      lhs_span,
-                                      rhs_body,
-                                      rhs_span|
-     -> Result<ExprX, VirErr> {
-        let ExprKind::Let(LetExpr { pat, init: expr, .. }) = &cond.kind else {
-            panic!("Expected let expression");
-        };
-        // if let
-        let vir_place = expr_to_vir_place(bctx, expr)?;
-        let vir_place = simplify_place_by_cancelling(&vir_place);
-        let mut vir_arms: Vec<vir::ast::Arm> = Vec::new();
-        /* lhs */
-        {
-            let pattern = pattern_to_vir(bctx, pat)?;
-            let guard =
-                bctx.spanned_typed_new(expr.span, &bool_typ(), ExprX::Const(Constant::Bool(true)));
-            let vir_arm = ArmX { pattern, guard, body: lhs_body };
-            vir_arms.push(bctx.spanned_new(lhs_span, vir_arm));
-        }
-        /* rhs */
-        {
-            let pat_typ = vir_arms[0].x.pattern.typ.clone();
-            let pattern = bctx.spanned_typed_new(cond.span, &pat_typ, PatternX::Wildcard);
-            let guard =
-                bctx.spanned_typed_new(expr.span, &bool_typ(), ExprX::Const(Constant::Bool(true)));
-            let vir_arm = ArmX { pattern, guard, body: rhs_body };
-            vir_arms.push(bctx.spanned_new(rhs_span, vir_arm));
-        }
-        Ok(ExprX::Match(vir_place, Arc::new(vir_arms), false))
     };
 
     let expr_attrs = bctx.ctxt.tcx.hir_attrs(expr.hir_id);
@@ -3612,30 +3972,13 @@ pub(crate) fn expr_to_vir_innermost<'tcx>(
         }
         ExprKind::If(cond, lhs, rhs) => {
             let cond = cond.peel_drop_temps();
-            match cond.kind {
-                ExprKind::Let(_) => {
-                    let (rhs_vir, rhs_span) = if let Some(rhs) = rhs {
-                        (expr_to_vir_consume(bctx, &rhs)?, rhs.span)
-                    } else {
-                        (
-                            mk_expr(ExprX::Block(Arc::new(Vec::new()), None))?.expect_expr(),
-                            cond.span,
-                        )
-                    };
-                    mk_expr(cond_let_expr_to_vir_match(
-                        cond,
-                        expr_to_vir_consume(bctx, &lhs)?,
-                        lhs.span,
-                        rhs_vir,
-                        rhs_span,
-                    )?)
-                }
-                _ => {
-                    let vir_cond = expr_to_vir_consume(bctx, cond)?;
-                    let vir_lhs = expr_to_vir_consume(bctx, lhs)?;
-                    let vir_rhs = rhs.map(|e| expr_to_vir_consume(bctx, e)).transpose()?;
-                    mk_expr(ExprX::If(vir_cond, vir_lhs, vir_rhs))
-                }
+            if let Some(conjuncts) = cond_let_chain(cond) {
+                Ok(ExprOrPlace::Expr(if_let_chain_to_vir(bctx, expr, &conjuncts, lhs, *rhs)?))
+            } else {
+                let vir_cond = expr_to_vir_consume(bctx, cond)?;
+                let vir_lhs = expr_to_vir_consume(bctx, lhs)?;
+                let vir_rhs = rhs.map(|e| expr_to_vir_consume(bctx, e)).transpose()?;
+                mk_expr(ExprX::If(vir_cond, vir_lhs, vir_rhs))
             }
         }
         // This is a desugared `await` expression: `match IntoFuture::into_future(x) { ... }`.
@@ -3644,24 +3987,30 @@ pub(crate) fn expr_to_vir_innermost<'tcx>(
             let vir_expr = expr_to_vir_consume(bctx, into_future)?;
             mk_expr(ExprX::Await(vir_expr))
         }
-        ExprKind::Match(expr, arms, _match_source) => {
-            let vir_place = expr_to_vir_place(bctx, expr)?;
+        ExprKind::Match(scrutinee, arms, _match_source) => {
+            let vir_place = expr_to_vir_place(bctx, scrutinee)?;
             let vir_place = simplify_place_by_cancelling(&vir_place);
-            let mut vir_arms: Vec<vir::ast::Arm> = Vec::new();
-            for arm in arms.iter() {
-                let pattern = pattern_to_vir(bctx, &arm.pat)?;
-                let guard = match &arm.guard {
-                    None => bctx.spanned_typed_new(
-                        expr.span,
-                        &bool_typ(),
-                        ExprX::Const(Constant::Bool(true)),
-                    ),
-                    Some(guard_expr) => expr_to_vir_consume(bctx, guard_expr)?,
+            let has_let_guard = arms.iter().any(|arm| {
+                arm.guard.is_some_and(|g| cond_let_chain(g.peel_drop_temps()).is_some())
+            });
+            if has_let_guard {
+                if !place_is_pure_path(&vir_place) {
+                    unsupported_err!(
+                        scrutinee.span,
+                        "`if let` guards in a match on a value that is not a variable or a field, index or dereference of one (bind the value to a variable first)"
+                    );
+                }
+                let typ = expr_typ()?;
+                let mk_place = || {
+                    let vir_place = expr_to_vir_place(bctx, scrutinee)?;
+                    Ok(simplify_place_by_cancelling(&vir_place))
                 };
-                let body = expr_to_vir_consume(bctx, &arm.body)?;
-                let vir_arm = ArmX { pattern, guard, body };
-                vir_arms.push(bctx.spanned_new(arm.span, vir_arm));
+                return Ok(ExprOrPlace::Expr(match_let_guards_to_vir(
+                    bctx, expr, &typ, &mk_place, arms,
+                )?));
             }
+            let vir_arms =
+                slice_vec_map_result(arms, |arm| match_arm_to_vir(bctx, scrutinee, arm))?;
             mk_expr(ExprX::Match(vir_place, Arc::new(vir_arms), false))
         }
         ExprKind::Loop(block, label, LoopSource::Loop, header_span) => {
@@ -3761,37 +4110,32 @@ pub(crate) fn expr_to_vir_innermost<'tcx>(
             } else {
                 unsupported_err!(expr.span, "loop else");
             }
-            let body_span = body.span;
             let mut body = expr_to_vir_consume(bctx, body)?;
             let header = vir::headers::read_header(&mut body, &vir::headers::HeaderAllows::Loop)?;
-            let (cond, body) = match &cond.peel_drop_temps().kind {
-                ExprKind::Let(_) => {
+            let (cond, body) = match cond_let_chain(cond.peel_drop_temps()) {
+                Some(conjuncts) => {
                     let body_ty = body.typ.clone();
-                    let wildcard_body = bctx.spanned_typed_new(
-                        cond.span,
+                    let mut body = Some(body);
+                    let body = cond_let_chain_to_vir(
+                        bctx,
+                        &conjuncts,
                         &body_ty,
-                        ExprX::BreakOrContinue {
-                            label: label.clone(),
-                            is_break: true,
-                            value: None,
+                        &mut || Ok(body.take().expect("loop body")),
+                        &mut |span| {
+                            Ok(bctx.spanned_typed_new(
+                                span,
+                                &body_ty,
+                                ExprX::BreakOrContinue {
+                                    label: label.clone(),
+                                    is_break: true,
+                                    value: None,
+                                },
+                            ))
                         },
-                    );
-                    (
-                        None,
-                        bctx.spanned_typed_new(
-                            cond.span,
-                            &body_ty,
-                            cond_let_expr_to_vir_match(
-                                cond,
-                                body,
-                                body_span,
-                                wildcard_body,
-                                cond.span,
-                            )?,
-                        ),
-                    )
+                    )?;
+                    (None, body)
                 }
-                _ => (Some(expr_to_vir_consume(bctx, cond)?), body),
+                None => (Some(expr_to_vir_consume(bctx, cond)?), body),
             };
             Ok(ExprOrPlace::Expr(bctx.spanned_typed_new(
                 *header_span,

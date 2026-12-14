@@ -313,6 +313,7 @@ pub(crate) fn expr_post<'tcx>(
             }
         }
         ExprKind::Let { .. } => expr_let_post(cx, hir_expr, kind),
+        ExprKind::LogicalOp { op: LogicalOp::And, .. } => and_post(cx, hir_expr, kind),
         ExprKind::LoopMatch { .. } => {
             panic!("Verus Internal Error: LoopMatch not supported");
         }
@@ -760,6 +761,54 @@ fn arm_post<'tcx>(
     cx.thir.arms.push(new_arm)
 }
 
+/// `expr_let_post` turns each `let` in a let chain into a chain `(let && shadow lets)`.
+/// For a `let` on the right of `&&`, this gives `a && (let && shadow lets)`, but the rest of
+/// rustc_mir_build expects let chains to associate to the left, so we re-associate it to
+/// `(a && let) && shadow lets`, keeping the `let` in the scopes of the original `let` node.
+fn and_post<'tcx>(
+    cx: &mut ThirBuildCx<'tcx>,
+    hir_expr: &hir::Expr<'tcx>,
+    kind: ExprKind<'tcx>,
+) -> ExprKind<'tcx> {
+    let hir::ExprKind::Binary(_, _, hir_rhs) = hir_expr.kind else {
+        return kind;
+    };
+    if !matches!(hir_rhs.peel_drop_temps().kind, hir::ExprKind::Let(..)) {
+        return kind;
+    }
+    let ExprKind::LogicalOp { op: LogicalOp::And, lhs, rhs } = kind else { unreachable!() };
+
+    let mut scopes = vec![];
+    let mut inner = rhs;
+    while let ExprKind::Scope { region_scope, value, hir_id } = cx.thir[inner].kind {
+        scopes.push((inner, region_scope, hir_id));
+        inner = value;
+    }
+    let mut conjuncts = vec![];
+    while let ExprKind::LogicalOp { op: LogicalOp::And, lhs: l, rhs: r } = cx.thir[inner].kind {
+        conjuncts.push(r);
+        inner = l;
+    }
+    if conjuncts.is_empty() {
+        return ExprKind::LogicalOp { op: LogicalOp::And, lhs, rhs };
+    }
+    conjuncts.reverse();
+
+    let mut first = inner;
+    for (scope_expr, region_scope, hir_id) in scopes.into_iter().rev() {
+        let Expr { temp_scope_id, ty, span, .. } = cx.thir[scope_expr];
+        let kind = ExprKind::Scope { region_scope, value: first, hir_id };
+        first = cx.thir.exprs.push(Expr { temp_scope_id, ty, span, kind });
+    }
+    let bool_ty = cx.tcx.mk_ty_from_kind(TyKind::Bool);
+    let mut kind = ExprKind::LogicalOp { op: LogicalOp::And, lhs, rhs: first };
+    for c in conjuncts {
+        let lhs = expr_id_from_kind(cx, kind, hir_expr.hir_id, hir_expr.span, bool_ty);
+        kind = ExprKind::LogicalOp { op: LogicalOp::And, lhs, rhs: c };
+    }
+    kind
+}
+
 /// Conjoin the given expressions (intended to be used with Let expressions)
 fn conjoin_exprs<'tcx>(
     cx: &mut ThirBuildCx<'tcx>,
@@ -769,8 +818,7 @@ fn conjoin_exprs<'tcx>(
 ) -> ExprKind<'tcx> {
     // rustc_mid_build expects `&&` chains to associate a specific direction,
     // specifically ((e1 && e2) && e3) which is what we emit here.
-    // Note: when we support let-chains, we will need to do more work to re-associate properly
-    // at the top level.
+    // A let chain that contains these is re-associated in `and_post`.
     assert!(exprs.len() >= 2);
     let mut kind = ExprKind::LogicalOp { op: LogicalOp::And, lhs: exprs[0], rhs: exprs[1] };
     let bool_ty = cx.tcx.mk_ty_from_kind(TyKind::Bool);

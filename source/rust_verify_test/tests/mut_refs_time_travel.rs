@@ -1451,7 +1451,25 @@ test_verify_one_file_with_options! {
         enum Option<V> { Some(V), None }
 
         fn test_if_let_move_conjunction(s: Option<(X, X)>, cond: bool) {
-            // this should be ok, but Verus doesn't support if-let chains right now
+            let mut s = s;
+            if let Option::Some((a, ref mut b)) = s && cond {
+                let t1 = a;
+            } else {
+                b_unused();
+            }
+        }
+        fn b_unused() { }
+    } => Ok(())
+}
+
+test_verify_one_file_with_options! {
+    #[test] test_if_let_with_move_conjunction_fail ["--edition 2024"] => verus_code! {
+        fn consume<A>(a: A) { }
+        struct X { }
+        enum Option<V> { Some(V), None }
+
+        fn test_if_let_move_conjunction(s: Option<(X, X)>, cond: bool) {
+            // `a` is moved out of `s` when the pattern matches, even if `cond` is false
             let mut s = s;
             if let Option::Some((a, ref mut b)) = s && cond {
                 let t1 = a;
@@ -1459,7 +1477,7 @@ test_verify_one_file_with_options! {
                 let t2 = s;
             }
         }
-    } => Err(err) => assert_vir_error_msg(err, "Verus does not currently support `let` expressions in conditions")
+    } => Err(err) => assert_rust_error_msg(err, "use of partially moved value: `s`")
 }
 
 test_verify_one_file_with_options! {

@@ -334,6 +334,13 @@ impl<'tcx> BodyCtxt<'tcx> {
         label
     }
 
+    pub(crate) fn fresh_anonymous_label(&self) -> vir::ast::Label {
+        let (_map, next_id) = &mut *self.label_map.borrow_mut();
+        let label = vir::ast::Label { id: *next_id, name: None };
+        *next_id += 1;
+        label
+    }
+
     pub(crate) fn label_from_dest(
         &self,
         span: rustc_span::Span,
