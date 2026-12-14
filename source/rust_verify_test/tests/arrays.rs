@@ -619,3 +619,75 @@ test_verify_one_file! {
         }
     } => Ok(())
 }
+
+test_verify_one_file! {
+    #[test] test_slice_try_into_array verus_code! {
+        use vstd::prelude::*;
+        use core::convert::TryInto;
+        use core::convert::TryFrom;
+
+        fn f(s: &[u8]) -> (r: Option<[u8; 2]>)
+            ensures
+                s@.len() == 2 ==> (r matches Some(a) && a@ == s@),
+                s@.len() != 2 ==> r is None,
+        {
+            if s.len() == 2 { Some(s.try_into().unwrap()) } else { None }
+        }
+
+        fn g(s: &[u8]) {
+            let r: Result<[u8; 3], _> = s.try_into();
+            assert(r is Ok <==> s@.len() == 3);
+            let r = <[u8; 3]>::try_from(s);
+            assert(r is Ok ==> r->Ok_0[2] == s[2]);
+        }
+
+        fn h(s: &[u8]) {
+            let r: Result<&[u8; 2], _> = s.try_into();
+            assert(r is Ok <==> s@.len() == 2);
+            if let Ok(a) = r {
+                assert(a[1] == s[1]);
+            }
+        }
+
+        fn be(s: &[u8])
+            requires s@.len() >= 4,
+        {
+            let a: [u8; 4] = s[..4].try_into().unwrap();
+            assert(a@ == s@.subrange(0, 4));
+        }
+    } => Ok(())
+}
+
+test_verify_one_file! {
+    #[test] test_slice_try_into_array_fails verus_code! {
+        use vstd::prelude::*;
+        use core::convert::TryInto;
+
+        fn wrong_len(s: &[u8])
+            requires s@.len() == 3,
+        {
+            let r: Result<[u8; 2], _> = s.try_into();
+            assert(r is Ok); // FAILS
+        }
+
+        fn unwrap_wrong_len(s: &[u8])
+            requires s@.len() == 3,
+        {
+            let a: [u8; 2] = s.try_into().unwrap(); // FAILS
+        }
+
+        fn wrong_value(s: &[u8])
+            requires s@.len() == 2,
+        {
+            let a: [u8; 2] = s.try_into().unwrap();
+            assert(a[0] == s[1]); // FAILS
+        }
+
+        fn wrong_ref_len(s: &[u8])
+            requires s@.len() == 1,
+        {
+            let r: Result<&[u8; 2], _> = s.try_into();
+            assert(r is Ok); // FAILS
+        }
+    } => Err(err) => assert_fails(err, 4)
+}

@@ -165,4 +165,24 @@ impl<T, const N: usize> super::iter::IteratorSpecImpl for core::array::IntoIter<
     }
 }
 
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExTryFromSliceError(core::array::TryFromSliceError);
+
+pub assume_specification<'a, T: Copy, const N: usize>[ <[T; N] as TryFrom<&'a [T]>>::try_from ](
+    slice: &[T],
+) -> (ret: Result<[T; N], core::array::TryFromSliceError>)
+    ensures
+        ret is Ok <==> slice@.len() == N,
+        ret is Ok ==> ret->Ok_0@ == slice@,
+;
+
+pub assume_specification<'a, T, const N: usize>[ <&'a [T; N] as TryFrom<&'a [T]>>::try_from ](
+    slice: &'a [T],
+) -> (ret: Result<&'a [T; N], core::array::TryFromSliceError>)
+    ensures
+        ret is Ok <==> slice@.len() == N,
+        ret is Ok ==> ret->Ok_0@ == slice@,
+;
+
 } // verus!
