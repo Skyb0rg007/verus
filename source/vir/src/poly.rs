@@ -156,7 +156,7 @@ pub(crate) fn typ_as_mono(typ: &Typ) -> Option<MonoTyp> {
             let m2 = typ_as_mono(t)?;
             Some(Arc::new(MonoTypX::Decorate2(*d, Arc::new(vec![m1, m2]))))
         }
-        TypX::Primitive(Primitive::Array, _) => None,
+        TypX::Primitive(Primitive::Array | Primitive::FnPtr, _) => None,
         TypX::Primitive(name, typs) => {
             let monotyps = monotyps_as_mono(typs)?;
             Some(Arc::new(MonoTypX::Primitive(*name, Arc::new(monotyps))))
@@ -654,6 +654,11 @@ fn visit_exp(ctx: &Ctx, state: &mut State, exp: &Exp) -> Exp {
                 UnaryOpr::ToDyn(..) => {
                     let e1 = coerce_exp_to_poly(ctx, &e1);
                     mk_exp(ExpX::UnaryOpr(op.clone(), e1))
+                }
+                UnaryOpr::ReifyFnPtr => {
+                    // The operand is the FnDef singleton; only its type is used
+                    let t = coerce_typ_to_native(ctx, &exp.typ);
+                    mk_exp_typ(&t, ExpX::UnaryOpr(op.clone(), e1.clone()))
                 }
                 UnaryOpr::Field(FieldOpr {
                     datatype,

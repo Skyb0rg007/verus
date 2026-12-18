@@ -295,6 +295,7 @@ pub(crate) trait AstVisitor<R: Returner, Err, Scope: Scoper> {
                 let impl_paths = self.visit_impl_paths(impl_paths)?;
                 R::ret(|| UnaryOpr::ToDyn(R::get(t), R::get(impl_paths)))
             }
+            UnaryOpr::ReifyFnPtr => R::ret(|| UnaryOpr::ReifyFnPtr),
             UnaryOpr::IsVariant { .. }
             | UnaryOpr::Field { .. }
             | UnaryOpr::IntegerTypeBound(..)

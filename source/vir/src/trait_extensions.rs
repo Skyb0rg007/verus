@@ -67,7 +67,7 @@ impl EliminateExtensions {
             let impl_path = match impl_path {
                 ImplPath::TraitImplPath(path) if self.blanket_impls.contains(path) => continue,
                 ImplPath::TraitImplPath(path) => ImplPath::TraitImplPath(self.impl_path(path)),
-                ImplPath::FnDefImplPath(_) => impl_path.clone(),
+                ImplPath::FnDefImplPath(_) | ImplPath::FnPtrImplPath => impl_path.clone(),
             };
             if !new_impl_paths.contains(&impl_path) {
                 new_impl_paths.push(impl_path);

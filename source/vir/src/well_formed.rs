@@ -790,6 +790,50 @@ fn check_one_expr(
                 }
             }
         }
+        ExprX::UnaryOpr(crate::ast::UnaryOpr::ReifyFnPtr, e1) => {
+            let ExprX::ExecFnByName(fun) = &e1.x else {
+                return Err(error(
+                    &expr.span,
+                    "Verus only supports coercing a named function to a function pointer",
+                ));
+            };
+            let func =
+                check_path_and_get_function(ctxt, fun, disallow_private_access, &expr.span, emit)?;
+            let Ok(f) = func else {
+                assert!(emit.has_fatal_errors());
+                return Ok(());
+            };
+            let unsupported = |what: &str| {
+                Err(error(
+                    &expr.span,
+                    format!(
+                        "Verus does not yet support coercing {what} to a function pointer \
+                        (function `{}`)",
+                        path_as_friendly_rust_name(&f.x.name.path)
+                    ),
+                ))
+            };
+            if f.x.mode != Mode::Exec {
+                return Err(error(
+                    &expr.span,
+                    "only an `exec` function can be coerced to a function pointer",
+                ));
+            }
+            if !matches!(f.x.kind, FunctionKind::Static) {
+                return unsupported("a trait method");
+            }
+            if f.x.typ_params.len() != 0 {
+                return unsupported("a generic function, or a method of a generic type,");
+            }
+            if f.x.attrs.is_async {
+                return unsupported("an async function");
+            }
+            if f.x.params.iter().any(|p| p.x.mode != Mode::Exec)
+                || f.x.outer_ret.x.mode != Mode::Exec
+            {
+                return unsupported("a function with ghost parameters or return values");
+            }
+        }
         ExprX::ExecFnByName(fun) => {
             let func =
                 check_path_and_get_function(ctxt, fun, disallow_private_access, &expr.span, emit)?;

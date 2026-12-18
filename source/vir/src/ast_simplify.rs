@@ -57,6 +57,8 @@ struct State {
     closure_typs: HashMap<usize, ClosureDatatype>,
     // Functions for which the corresponding FnDef type is used
     fndef_typs: HashSet<Fun>,
+    // Functions coerced to function pointers, with each pointer type they are coerced to
+    fnptr_reifies: HashMap<Fun, Vec<Typ>>,
 }
 
 impl State {
@@ -68,6 +70,7 @@ impl State {
             tuple_typs: HashSet::new(),
             closure_typs: HashMap::new(),
             fndef_typs: HashSet::new(),
+            fnptr_reifies: HashMap::new(),
         }
     }
 
@@ -652,6 +655,20 @@ fn simplify_one_expr(
             }
         }
         ExprX::Ghost { alloc_wrapper: _, tracked: _, expr: expr1 } => Ok(expr1.clone()),
+        ExprX::UnaryOpr(UnaryOpr::ReifyFnPtr, e1) => {
+            let ExprX::ExecFnByName(fun) = &e1.x else {
+                return Err(crate::messages::internal_error(
+                    &expr.span,
+                    "expected a function item in a function pointer coercion",
+                ));
+            };
+            let ptr_typ = undecorate_typ(&expr.typ);
+            let typs = state.fnptr_reifies.entry(fun.clone()).or_insert(vec![]);
+            if !typs.iter().any(|t| crate::ast_util::types_equal(t, &ptr_typ)) {
+                typs.push(ptr_typ);
+            }
+            Ok(expr.clone())
+        }
         ExprX::NonSpecClosure {
             params,
             proof_fn_modes,
@@ -1308,6 +1325,46 @@ fn add_fndef_axioms_to_function(
     // Impls of trait methods may extend the ensures clauses,
     // so for trait methods, the ensures only holds in one direction
     let ens_iff = matches!(function.x.kind, FunctionKind::Static);
+
+    // For each function pointer type T that the function is coerced to, the pointer's
+    // call_requires/call_ensures are the function's requires/ensures, as for the FnDef.
+    // (well_formed only allows coercing non-generic static functions,
+    // whose requires and ensures are all here and can't be extended.)
+    if let Some(ptr_typs) = state.fnptr_reifies.get(&function.x.name).cloned() {
+        if is_trait_method_impl || inherit || !ens_iff || default_enss.len() != 0 {
+            return Err(crate::messages::internal_error(
+                &function.span,
+                "unexpected kind of function coerced to a function pointer",
+            ));
+        }
+        for ptr_typ in ptr_typs.iter() {
+            let reify = SpannedTyped::new(
+                &function.span,
+                ptr_typ,
+                ExprX::UnaryOpr(UnaryOpr::ReifyFnPtr, fndef_singleton.clone()),
+            );
+            let req_forall = exec_closure_spec_requires(
+                state,
+                &function.span,
+                &reify,
+                &params,
+                &function.x.require,
+            )?;
+            fndef_axioms.push(req_forall);
+            let ens_forall = exec_closure_spec_ensures(
+                state,
+                &function.span,
+                &reify,
+                &params,
+                &ret,
+                &*closure_enss,
+                false,
+                true,
+            )?;
+            fndef_axioms.push(ens_forall);
+        }
+    }
+
     for (default_ens, enss) in [(false, closure_enss), (true, default_enss)] {
         if enss.len() > 0 {
             let ens_forall = exec_closure_spec_ensures(

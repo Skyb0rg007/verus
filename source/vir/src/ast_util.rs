@@ -1090,6 +1090,13 @@ pub fn typ_to_diagnostic_str(typ: &Typ) -> String {
             crate::ast::Primitive::StrSlice => "StrSlice".to_owned(),
             crate::ast::Primitive::Ptr => format!("*mut {:}", typ_to_diagnostic_str(&typs[0])),
             crate::ast::Primitive::Global => format!("Global"),
+            crate::ast::Primitive::FnPtr => format!(
+                "{}{}fn{} -> {}",
+                if matches!(&*typs[2], TypX::ConstBool(true)) { "unsafe " } else { "" },
+                if matches!(&*typs[3], TypX::ConstBool(true)) { "extern \"C\" " } else { "" },
+                typ_to_diagnostic_str(&typs[0]),
+                typ_to_diagnostic_str(&typs[1])
+            ),
         },
         TypX::Datatype(Dt::Tuple(_arity), typs, _) => {
             // 1-tuples should be formatted like `(T,)`

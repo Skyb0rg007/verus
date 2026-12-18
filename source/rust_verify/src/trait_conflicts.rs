@@ -55,6 +55,10 @@ enum TypNum {
     AutoUnpin,
     AutoUnwindSafe,
     AutoRefUnwindSafe,
+    FnPtr,
+    UnsafeFnPtr,
+    ExternCFnPtr,
+    UnsafeExternCFnPtr,
 }
 
 fn gen_num_typ(n: TypNum, ts: Vec<Typ>) -> Typ {
@@ -118,6 +122,25 @@ fn gen_typ(state: &mut State, typ: &vir::ast::Typ) -> Typ {
                 gen_typs(state, ts),
             ))
         }
+        vir::ast::TypX::Primitive(Primitive::FnPtr, ts) => {
+            assert!(ts.len() == 4);
+            let n = match (&*ts[2], &*ts[3]) {
+                (vir::ast::TypX::ConstBool(false), vir::ast::TypX::ConstBool(false)) => {
+                    TypNum::FnPtr
+                }
+                (vir::ast::TypX::ConstBool(true), vir::ast::TypX::ConstBool(false)) => {
+                    TypNum::UnsafeFnPtr
+                }
+                (vir::ast::TypX::ConstBool(false), vir::ast::TypX::ConstBool(true)) => {
+                    TypNum::ExternCFnPtr
+                }
+                (vir::ast::TypX::ConstBool(true), vir::ast::TypX::ConstBool(true)) => {
+                    TypNum::UnsafeExternCFnPtr
+                }
+                _ => panic!("internal error: unexpected function pointer type"),
+            };
+            gen_num_typ(n, gen_typs(state, &ts[0..2].to_vec()))
+        }
         // Handle Slice and StrSlice specially to preserve unsizedness
         vir::ast::TypX::Primitive(Primitive::Slice, ts) => {
             assert!(ts.len() == 1);
@@ -134,6 +157,7 @@ fn gen_typ(state: &mut State, typ: &vir::ast::Typ) -> Typ {
                 Primitive::StrSlice => unreachable!(),
                 Primitive::Ptr => TypNum::Ptr,
                 Primitive::Global => TypNum::Global,
+                Primitive::FnPtr => unreachable!(),
             };
             gen_num_typ(n, gen_typs(state, ts))
         }

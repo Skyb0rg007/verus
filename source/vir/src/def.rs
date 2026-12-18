@@ -89,6 +89,7 @@ const STRSLICE_TYPE: &str = "strslice%";
 const ARRAY_TYPE: &str = "array%";
 const PTR_TYPE: &str = "ptr_mut%";
 const GLOBAL_TYPE: &str = "allocator_global%";
+const FNPTR_TYPE: &str = "fnptr%";
 const PREFIX_SNAPSHOT: &str = "snap%";
 const SUBST_RENAME_SEPARATOR: &str = "$$";
 const EXPAND_ERRORS_DECL_SEPARATOR: &str = "$$$";
@@ -227,6 +228,8 @@ pub const TYPE_ID_SLICE: &str = "SLICE";
 pub const TYPE_ID_STRSLICE: &str = "STRSLICE";
 pub const TYPE_ID_PTR: &str = "PTR";
 pub const TYPE_ID_GLOBAL: &str = "ALLOCATOR_GLOBAL";
+pub const TYPE_ID_FNPTR: &str = "FNPTR";
+pub const FNPTR_REIFY: &str = "fnptr_reify";
 pub const TYPE_ID_MUT_REF: &str = "MUTREF";
 pub const HAS_TYPE: &str = "has_type";
 pub const AS_TYPE: &str = "as_type";
@@ -646,6 +649,10 @@ pub fn ptr_type() -> Path {
 
 pub fn global_type() -> Path {
     internal_path(GLOBAL_TYPE.to_string())
+}
+
+pub fn fnptr_type() -> Path {
+    internal_path(FNPTR_TYPE.to_string())
 }
 
 impl NameCtxt {

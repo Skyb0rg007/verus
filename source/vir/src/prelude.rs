@@ -170,6 +170,8 @@ pub(crate) fn prelude_nodes(name_ctxt: &NameCtxt, config: PreludeConfig) -> Vec<
     let type_id_strslice = str_to_node(TYPE_ID_STRSLICE);
     let type_id_ptr = str_to_node(TYPE_ID_PTR);
     let type_id_global = str_to_node(TYPE_ID_GLOBAL);
+    let type_id_fnptr = str_to_node(TYPE_ID_FNPTR);
+    let fnptr_reify = str_to_node(FNPTR_REIFY);
     let type_id_mut_ref = str_to_node(TYPE_ID_MUT_REF);
 
     let mut_ref_current = str_to_node(MUT_REF_CURRENT);
@@ -246,7 +248,18 @@ pub(crate) fn prelude_nodes(name_ctxt: &NameCtxt, config: PreludeConfig) -> Vec<
         (declare-const [type_id_strslice] [typ])
         (declare-const [type_id_global] [typ])
         (declare-fun [type_id_ptr] ([decoration] [typ]) [typ])
+        (declare-fun [type_id_fnptr] ([decoration] [typ] [decoration] [typ] [decoration] [typ] [decoration] [typ]) [typ])
         (declare-fun [has_type] ([Poly] [typ]) Bool)
+        // The function pointer (of the type given first) to the function item of the FnDef type
+        // given second. Only ReifyFnPtr makes these, and what is known of their
+        // call_requires/call_ensures comes from axioms for each function coerced.
+        (declare-fun [fnptr_reify] ([typ] [typ]) [Poly])
+        (axiom (forall ((t [typ]) (f [typ])) (!
+            (has_type ([fnptr_reify] t f) t)
+            :pattern (([fnptr_reify] t f))
+            :qid prelude_fnptr_reify_has_type
+            :skolemid skolem_prelude_fnptr_reify_has_type
+        )))
         (declare-fun [sized] ([decoration]) Bool)
         (declare-fun [as_type] ([Poly] [typ]) [Poly])
         // Wrap the AIR lambda with the VIR SpecFn type so that the has_type axiom

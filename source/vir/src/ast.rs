@@ -316,6 +316,10 @@ pub enum Primitive {
     StrSlice,
     Ptr, // Mut ptr, unless Const decoration is applied
     Global,
+    /// Function pointer `fn(A..) -> R`, with type arguments
+    /// `[(A..) tuple, R, ConstBool(unsafe), ConstBool(extern "C")]`.
+    /// Its values are opaque: what is known of one is its `call_requires`/`call_ensures`.
+    FnPtr,
 }
 
 #[derive(Debug, Serialize, Deserialize, Hash, ToDebugSNode, Clone)]
@@ -630,6 +634,9 @@ pub enum UnaryOpr {
     /// Coerce from concrete type to `dyn T`, recording the Self type and the
     /// trait implementations needed to construct the trait object.
     ToDyn(Typ, ImplPaths),
+    /// Coerce a function item (an `ExecFnByName` of type `FnDef`) to a function pointer,
+    /// whose `call_requires`/`call_ensures` are those of the function.
+    ReifyFnPtr,
     /// Isolation boundary for the loop of the given label, which must be contained
     /// in the boundary.
     LoopIsolationBoundary(Label),
@@ -1059,6 +1066,9 @@ pub enum ImplPath {
     /// Declaration of a function `f` which conceptually implements a trait bound
     /// `FnDef(f) : FnOnce`
     FnDefImplPath(Fun),
+    /// The built-in `fn(..) : FnOnce` implementations of function pointers, whose
+    /// `call_requires`/`call_ensures` depend on the specs of every function coerced to one
+    FnPtrImplPath,
 }
 
 /// Path of each impl that is used to satisfy a trait bound when instantiating the type parameter

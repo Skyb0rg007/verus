@@ -2314,6 +2314,70 @@ fn verus_item_to_vir<'tcx, 'a>(
             mk_expr(ExprX::Binary(vop, lhs, rhs))
         }
         VerusItem::BuiltinFunction(
+            re @ (BuiltinFunctionItem::FnPtrRequires | BuiltinFunctionItem::FnPtrEnsures),
+        ) => {
+            record_spec_fn(bctx, expr);
+            let is_req = *re == BuiltinFunctionItem::FnPtrRequires;
+            assert!(args.len() == if is_req { 2 } else { 3 });
+
+            // Type arguments are [Args, F] or [Args, F, Output];
+            // F must be a function pointer type with parameters Args and return type Output
+            let typ_args = mk_typ_args(bctx, node_substs, f, expr.span)?;
+            let fn_ptr_typ = undecorate_typ(&typ_args[1]);
+            let TypX::Primitive(vir::ast::Primitive::FnPtr, ptr_typs) = &*fn_ptr_typ else {
+                return err_span(
+                    expr.span,
+                    "the first argument of `fn_ptr_requires`/`fn_ptr_ensures` must be a function \
+                        pointer (dereference it if it is a reference)",
+                );
+            };
+            if !matches!(&*typ_args[1], TypX::Primitive(..)) {
+                return err_span(
+                    expr.span,
+                    "the first argument of `fn_ptr_requires`/`fn_ptr_ensures` must be a function \
+                        pointer (dereference it if it is a reference)",
+                );
+            }
+            if !vir::ast_util::types_equal(&ptr_typs[0], &typ_args[0]) {
+                return err_span(
+                    expr.span,
+                    format!(
+                        "the arguments of `fn_ptr_requires`/`fn_ptr_ensures` must be a tuple of \
+                            the function pointer's parameter types `{}`, found `{}`",
+                        typ_to_diagnostic_str(&ptr_typs[0]),
+                        typ_to_diagnostic_str(&typ_args[0]),
+                    ),
+                );
+            }
+            if !is_req && !vir::ast_util::types_equal(&ptr_typs[1], &typ_args[2]) {
+                return err_span(
+                    expr.span,
+                    format!(
+                        "the output of `fn_ptr_ensures` must have the function pointer's return \
+                            type `{}`, found `{}`",
+                        typ_to_diagnostic_str(&ptr_typs[1]),
+                        typ_to_diagnostic_str(&typ_args[2]),
+                    ),
+                );
+            }
+
+            let vir_args = args
+                .iter()
+                .map(|arg| expr_to_vir_consume(bctx, &arg))
+                .collect::<Result<Vec<_>, _>>()?;
+
+            // Put the type args in the order [function type, args type], as for call_requires
+            let typ_args = Arc::new(vec![typ_args[1].clone(), typ_args[0].clone()]);
+            let bsf = if is_req { BuiltinSpecFun::ClosureReq } else { BuiltinSpecFun::ClosureEns };
+            let impl_paths = Arc::new(vec![vir::ast::ImplPath::FnPtrImplPath]);
+            return mk_expr(ExprX::Call {
+                target: CallTarget::BuiltinSpecFun(bsf, typ_args, impl_paths),
+                args: Arc::new(vir_args),
+                post_args: None,
+                body: None,
+            });
+        }
+        VerusItem::BuiltinFunction(
             re @ (BuiltinFunctionItem::CallRequires
             | BuiltinFunctionItem::CallEnsures
             | BuiltinFunctionItem::CallOpensInvariants),
@@ -2332,6 +2396,9 @@ fn verus_item_to_vir<'tcx, 'a>(
                 BuiltinFunctionItem::CallOpensInvariants => {
                     assert!(args.len() == 2);
                     BuiltinSpecFun::ClosureOpensInvariants
+                }
+                BuiltinFunctionItem::FnPtrRequires | BuiltinFunctionItem::FnPtrEnsures => {
+                    unreachable!()
                 }
                 BuiltinFunctionItem::ConstrainType => unreachable!(),
                 BuiltinFunctionItem::GetFutureOutputType => unreachable!(),

@@ -689,6 +689,26 @@ pub(crate) fn expand_call_graph(
                     call_graph.add_edge(f_node.clone(), Node::TraitImpl(impl_path.clone()));
                 }
             }
+            ExprX::UnaryOpr(UnaryOpr::ReifyFnPtr, e1) => {
+                // A function pointer's call_requires/call_ensures are defined by those of
+                // every function f coerced to one (see ast_simplify), so:
+                //   FnPtr --> FnDef(f): FnOnce
+                // and a cycle back to FnPtr (some function pointer's requires/ensures,
+                // or a call through a function pointer, used by f's specs or body)
+                // is an error (see recursive_types::check_traits).
+                // Also add f' --> FnDef(f): FnOnce for the function f' doing the coercion.
+                if let ExprX::ExecFnByName(fun) = &e1.x {
+                    let fndef_node = Node::TraitImpl(ImplPath::FnDefImplPath(fun.clone()));
+                    let expr_node = crate::recursive_types::new_span_info_node(
+                        span_infos,
+                        expr.span.clone(),
+                        ": coercion of a function to a function pointer".to_string(),
+                    );
+                    call_graph.add_edge(f_node.clone(), expr_node.clone());
+                    call_graph.add_edge(expr_node.clone(), fndef_node);
+                    call_graph.add_edge(Node::TraitImpl(ImplPath::FnPtrImplPath), expr_node);
+                }
+            }
             ExprX::UnaryOpr(UnaryOpr::ToDyn(_, impl_paths), _) => {
                 for impl_path in impl_paths.iter() {
                     let expr_node = crate::recursive_types::new_span_info_node(
@@ -735,7 +755,18 @@ pub(crate) fn expand_call_graph(
         }
         Ok(())
     };
-    crate::ast_visitor::function_visitor_check::<VirErr, _>(function, add_calls)?;
+    // The fndef_axioms only restate the function's own requires/ensures
+    // (for its FnDef type and, see ast_simplify, for the function pointers it is coerced to),
+    // so they add no dependencies, except for f --> FnDef(f): FnOnce from the coercions of f
+    // in them, which would be a spurious cycle.
+    if function.x.fndef_axioms.is_some() {
+        let mut functionx = function.x.clone();
+        functionx.fndef_axioms = None;
+        let function = crate::def::Spanned::new(function.span.clone(), functionx);
+        crate::ast_visitor::function_visitor_check::<VirErr, _>(&function, add_calls)?;
+    } else {
+        crate::ast_visitor::function_visitor_check::<VirErr, _>(function, add_calls)?;
+    }
     if let FunctionKind::TraitMethodImpl { inherit_body_from: Some(f_trait), .. } = &function.x.kind
     {
         crate::ast_visitor::function_visitor_check::<VirErr, _>(&func_map[f_trait], add_calls)?;

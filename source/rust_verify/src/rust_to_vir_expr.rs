@@ -2459,6 +2459,26 @@ pub(crate) fn expr_to_vir_with_adjustments<'tcx>(
             Arc::make_mut(&mut new_expr).typ = typ;
             Ok(ExprOrPlace::Expr(new_expr))
         }
+        Adjust::Pointer(PointerCoercion::ReifyFnPointer(_)) => {
+            let inner_ty = get_inner_ty();
+            let TyKind::FnDef(..) = inner_ty.kind() else {
+                crate::internal_err!(expr.span, "expected a function item for ReifyFnPointer")
+            };
+            let TyKind::FnPtr(..) = adjustment.target.kind() else {
+                crate::internal_err!(expr.span, "expected a function pointer for ReifyFnPointer")
+            };
+            let arg = expr_to_vir_with_adjustments(bctx, expr, adjustments, adjustment_idx - 1)?
+                .consume(bctx, inner_ty);
+            let ptr_typ = expr_typ()?;
+            let x = ExprX::UnaryOpr(UnaryOpr::ReifyFnPtr, arg);
+            Ok(ExprOrPlace::Expr(bctx.spanned_typed_new(expr.span, &ptr_typ, x)))
+        }
+        Adjust::Pointer(PointerCoercion::UnsafeFnPointer) => {
+            unsupported_err!(expr.span, "coercing a function pointer to an `unsafe fn` pointer")
+        }
+        Adjust::Pointer(PointerCoercion::ClosureFnPointer(_)) => {
+            unsupported_err!(expr.span, "coercing a closure to a function pointer")
+        }
         Adjust::Pointer(_cast) => {
             unsupported_err!(expr.span, "casting a pointer (here the cast is implicit)")
         }
@@ -2826,7 +2846,7 @@ pub(crate) fn expr_to_vir_innermost<'tcx>(
                                 polarity: rustc_middle::ty::ClausePolarity::Positive,
                             }))
                             .upcast(tcx);
-                        let impl_paths = get_impl_paths_for_clauses(
+                        let mut impl_paths = get_impl_paths_for_clauses(
                             tcx,
                             &bctx.ctxt.verus_items,
                             bctx.fun_id,
@@ -2834,6 +2854,14 @@ pub(crate) fn expr_to_vir_innermost<'tcx>(
                             None,
                             expr.span,
                         )?;
+                        // `unsafe fn` and `extern "C" fn` pointers don't implement FnOnce,
+                        // but a call through any function pointer depends on the specs of
+                        // the functions coerced to function pointers
+                        if matches!(fun_ty.peel_refs().kind(), TyKind::FnPtr(..))
+                            && !impl_paths.contains(&vir::ast::ImplPath::FnPtrImplPath)
+                        {
+                            Arc::make_mut(&mut impl_paths).push(vir::ast::ImplPath::FnPtrImplPath);
+                        }
 
                         let typ_args = Arc::new(vec![tup_typ, ret_typ, fun_typ]);
                         let call_target_attrs = vir::ast::CallTargetAttrs {

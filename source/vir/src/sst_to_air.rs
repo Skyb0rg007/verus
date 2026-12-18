@@ -95,6 +95,7 @@ pub(crate) fn primitive_path(name: &Primitive) -> Path {
         Primitive::StrSlice => crate::def::strslice_type(),
         Primitive::Ptr => crate::def::ptr_type(),
         Primitive::Global => crate::def::global_type(),
+        Primitive::FnPtr => crate::def::fnptr_type(),
     }
 }
 
@@ -105,6 +106,7 @@ pub(crate) fn primitive_type_id(name: &Primitive) -> Ident {
         Primitive::StrSlice => crate::def::TYPE_ID_STRSLICE,
         Primitive::Ptr => crate::def::TYPE_ID_PTR,
         Primitive::Global => crate::def::TYPE_ID_GLOBAL,
+        Primitive::FnPtr => crate::def::TYPE_ID_FNPTR,
     })
 }
 
@@ -175,6 +177,7 @@ pub(crate) fn typ_to_air(ctx: &Ctx, typ: &Typ) -> air::ast::Typ {
             }
         }
         TypX::Dyn(..) => str_typ(POLY),
+        TypX::Primitive(Primitive::FnPtr, _) => str_typ(POLY),
         TypX::Decorate(_, _, t) => typ_to_air(ctx, t),
         TypX::FnDef(..) => str_typ(crate::def::FNDEF_TYPE),
         TypX::Boxed(_) => str_typ(POLY),
@@ -300,7 +303,9 @@ fn big_int_to_expr(i: &BigInt) -> Expr {
 
 fn decoration_base_for_primitive(name: Primitive) -> &'static str {
     match name {
-        Primitive::Array | Primitive::Ptr | Primitive::Global => crate::def::DECORATE_NIL_SIZED,
+        Primitive::Array | Primitive::Ptr | Primitive::Global | Primitive::FnPtr => {
+            crate::def::DECORATE_NIL_SIZED
+        }
         Primitive::Slice | Primitive::StrSlice => crate::def::DECORATE_NIL_SLICE,
     }
 }
@@ -548,6 +553,7 @@ pub(crate) fn typ_invariant(ctx: &Ctx, typ: &Typ, expr: &Expr) -> Option<Expr> {
             Some(expr_has_typ(ctx, &try_box(ctx, expr.clone(), typ).expect("try_box lambda"), typ))
         }
         TypX::Dyn(..) => Some(expr_has_typ(ctx, expr, typ)),
+        TypX::Primitive(Primitive::FnPtr, _) => Some(expr_has_typ(ctx, expr, typ)),
         TypX::Primitive(Primitive::Array, _) => {
             Some(expr_has_typ(ctx, &try_box(ctx, expr.clone(), typ).expect("try_box array"), typ))
         }
@@ -592,6 +598,7 @@ pub(crate) fn typ_invariant(ctx: &Ctx, typ: &Typ, expr: &Expr) -> Option<Expr> {
                     }
                 }
                 Primitive::StrSlice | Primitive::Global => {}
+                Primitive::FnPtr => unreachable!(),
             }
             None
         }
@@ -1294,6 +1301,21 @@ pub(crate) fn exp_to_expr(ctx: &Ctx, exp: &Exp, expr_ctxt: &ExprCtxt) -> Result<
                 }
                 args.push(exp_to_expr(ctx, e, expr_ctxt)?);
                 ident_apply(&ctx.name_ctxt.to_dyn(trait_path), &args)
+            }
+            UnaryOpr::ReifyFnPtr => {
+                // fnptr_reify(pointer type, FnDef type)
+                let ptr_typ = match &*undecorate_typ(&exp.typ) {
+                    TypX::Boxed(t) => undecorate_typ(t),
+                    _ => undecorate_typ(&exp.typ),
+                };
+                let TypX::Primitive(Primitive::FnPtr, _) = &*ptr_typ else {
+                    panic!("ReifyFnPtr should have a function pointer type: {:?}", exp.typ)
+                };
+                let TypX::FnDef(..) = &*undecorate_typ(&e.typ) else {
+                    panic!("ReifyFnPtr should have a FnDef operand: {:?}", e.typ)
+                };
+                let args = vec![typ_to_id(ctx, &ptr_typ), typ_to_id(ctx, &e.typ)];
+                str_apply(crate::def::FNPTR_REIFY, &args)
             }
             UnaryOpr::LoopIsolationBoundary(..) => {
                 panic!("internal error: LoopIsolationBoundary should have been removed before here")

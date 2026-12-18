@@ -69,7 +69,11 @@ fn check_well_founded_typ(
                 )
         }
         TypX::Primitive(
-            Primitive::Slice | Primitive::StrSlice | Primitive::Ptr | Primitive::Global,
+            Primitive::Slice
+            | Primitive::StrSlice
+            | Primitive::Ptr
+            | Primitive::Global
+            | Primitive::FnPtr,
             _,
         ) => true,
         TypX::Boxed(_) | TypX::TypeId | TypX::Air(_) => {
@@ -306,7 +310,8 @@ fn check_positive_uses(
             | Primitive::Slice
             | Primitive::StrSlice
             | Primitive::Ptr
-            | Primitive::Global,
+            | Primitive::Global
+            | Primitive::FnPtr,
             ts,
         ) => {
             for t in ts.iter() {
@@ -595,10 +600,14 @@ fn scc_error(krate: &Krate, span_infos: &Vec<Span>, nodes: &Vec<Node>) -> VirErr
     // error in VIR)
     let mut has_req_ens = false;
     let mut is_only_req_ens = true;
+    let mut has_fn_ptr = false;
     for node in nodes.iter() {
         match node {
             Node::TraitImpl(ImplPath::FnDefImplPath(_)) => {
                 has_req_ens = true;
+            }
+            Node::TraitImpl(ImplPath::FnPtrImplPath) => {
+                has_fn_ptr = true;
             }
             Node::Fun(_) => {}
             Node::SpanInfo { .. } => {}
@@ -609,7 +618,10 @@ fn scc_error(krate: &Krate, span_infos: &Vec<Span>, nodes: &Vec<Node>) -> VirErr
     }
     let do_req_ens_error = has_req_ens && is_only_req_ens;
 
-    let msg = if do_req_ens_error {
+    let msg = if has_fn_ptr {
+        "a function coerced to a function pointer must not depend on function pointers' \
+            requires/ensures (in its own requires/ensures or body, or through what it calls)"
+    } else if do_req_ens_error {
         "cyclic dependency in the requires/ensures of function"
     } else {
         "found a cyclic self-reference in a definition, which may result in nontermination"
@@ -652,6 +664,16 @@ fn scc_error(krate: &Krate, span_infos: &Vec<Span>, nodes: &Vec<Node>) -> VirErr
             }
         };
         match node {
+            Node::TraitImpl(ImplPath::FnPtrImplPath)
+            | Node::TraitReqEns(ImplPath::FnPtrImplPath, _) => {
+                err = err.help(format!(
+                    "may be part of cycle (node {} of {} in cycle): requires/ensures of \
+                        function pointers, which depend on those of every function coerced to \
+                        a function pointer",
+                    i + 1,
+                    nodes.len()
+                ));
+            }
             Node::Fun(fun)
             | Node::TraitImpl(ImplPath::FnDefImplPath(fun))
             | Node::TraitReqEns(ImplPath::FnDefImplPath(fun), _) => {

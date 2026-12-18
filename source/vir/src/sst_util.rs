@@ -614,7 +614,7 @@ impl ExpX {
             UnaryOpr(op, exp) => {
                 use crate::ast::UnaryOpr::*;
                 match op {
-                    Box(_) | Unbox(_) | ToDyn(..) => {
+                    Box(_) | Unbox(_) | ToDyn(..) | ReifyFnPtr => {
                         return exp.x.to_string_prec(global, precedence);
                     }
                     HasType(t) => {

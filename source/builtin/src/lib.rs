@@ -2162,6 +2162,29 @@ pub fn call_ensures<Args: core::marker::Tuple, F: FnOnce<Args>>(
     unimplemented!();
 }
 
+/// `call_requires` for a function pointer of any kind (including `unsafe fn` and
+/// `extern "C" fn` pointers, which don't implement `FnOnce`).
+/// `F` must be a function pointer type, and `Args` the tuple of its parameter types.
+#[cfg(verus_keep_ghost)]
+#[rustc_diagnostic_item = "verus::verus_builtin::fn_ptr_requires"]
+pub fn fn_ptr_requires<Args: core::marker::Tuple, F: Copy>(_f: F, _args: Args) -> bool {
+    unimplemented!();
+}
+
+/// `call_ensures` for a function pointer of any kind (including `unsafe fn` and
+/// `extern "C" fn` pointers, which don't implement `FnOnce`).
+/// `F` must be a function pointer type, `Args` the tuple of its parameter types,
+/// and `Output` its return type.
+#[cfg(verus_keep_ghost)]
+#[rustc_diagnostic_item = "verus::verus_builtin::fn_ptr_ensures"]
+pub fn fn_ptr_ensures<Args: core::marker::Tuple, F: Copy, Output>(
+    _f: F,
+    _args: Args,
+    _output: Output,
+) -> bool {
+    unimplemented!();
+}
+
 #[cfg(verus_keep_ghost)]
 #[rustc_diagnostic_item = "verus::verus_builtin::call_opens_invariants"]
 pub fn call_opens_invariants<Args: core::marker::Tuple, F: FnOnce<Args>, I>(

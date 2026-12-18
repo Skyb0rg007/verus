@@ -445,6 +445,14 @@ pub(crate) fn get_impl_paths_for_clauses<'tcx>(
                                             }
                                         }
                                     }
+                                    TyKind::FnPtr(..) => {
+                                        // The bound `fn(..): FnOnce(..)`, whose
+                                        // call_requires/call_ensures depend on every function
+                                        // coerced to a function pointer
+                                        if !impl_paths.contains(&ImplPath::FnPtrImplPath) {
+                                            impl_paths.push(ImplPath::FnPtrImplPath);
+                                        }
+                                    }
                                     _ => {}
                                 }
                             } else if Some(trait_def_id) == tcx.lang_items().sized_trait()
@@ -469,6 +477,9 @@ pub(crate) fn get_impl_paths_for_clauses<'tcx>(
                                 // they are not user defined like tuple: PartialEq or tuple: Hash.
                                 // TODO: closure: Clone
                                 match trait_args.into_type_list(tcx)[0].kind() {
+                                    TyKind::FnPtr(..) => {
+                                        // fn(..): Clone is a copy
+                                    }
                                     TyKind::Tuple(ts) => {
                                         // Turn (t1, ..., tn): Clone
                                         // into t1: Clone, ..., tn: Clone
@@ -1385,7 +1396,43 @@ pub(crate) fn mid_ty_to_vir_ghost<'tcx>(
             (typ, false)
         }
         TyKind::Foreign(..) => unsupported_err!(span, "foreign types"),
-        TyKind::FnPtr(..) => unsupported_err!(span, "function pointer types"),
+        TyKind::FnPtr(sig_tys, header) => {
+            if header.c_variadic() {
+                unsupported_err!(span, "C-variadic function pointer types")
+            }
+            if header.splatted().is_some() {
+                unsupported_err!(span, "function pointer types with splatted arguments")
+            }
+            let is_extern_c = match header.abi() {
+                rustc_abi::ExternAbi::Rust => false,
+                rustc_abi::ExternAbi::C { unwind: false } => true,
+                _ => unsupported_err!(
+                    span,
+                    "function pointer types with ABIs other than \"Rust\" and \"C\""
+                ),
+            };
+            let is_unsafe = !header.safety().is_safe();
+            // Lifetimes are erased; the binder only binds lifetimes
+            let sig_tys = sig_tys.skip_binder();
+            let mut params: Vec<Typ> = Vec::new();
+            let mut ghost = false;
+            for t in sig_tys.inputs().iter() {
+                let (typ, g) = t_rec(&t)?;
+                params.push(typ);
+                ghost |= g;
+            }
+            let (ret, g) = t_rec(&sig_tys.output())?;
+            if ghost || g {
+                unsupported_err!(span, "Ghost or Tracked in function pointer types")
+            }
+            let typs = Arc::new(vec![
+                vir::ast_util::mk_tuple_typ(&Arc::new(params)),
+                ret,
+                Arc::new(TypX::ConstBool(is_unsafe)),
+                Arc::new(TypX::ConstBool(is_extern_c)),
+            ]);
+            (Arc::new(TypX::Primitive(Primitive::FnPtr, typs)), false)
+        }
         TyKind::Coroutine(..) => unsupported_err!(span, "coroutine types"),
         TyKind::CoroutineWitness(..) => unsupported_err!(span, "coroutine witness types"),
         TyKind::Bound(..) => {

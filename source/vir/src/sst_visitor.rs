@@ -314,6 +314,7 @@ pub(crate) trait Visitor<R: Returner, Err, Scope: Scoper> {
                         let t = self.visit_typ(t)?;
                         R::ret(|| UnaryOpr::ToDyn(R::get(t), impl_paths.clone()))
                     }
+                    UnaryOpr::ReifyFnPtr => R::ret(|| UnaryOpr::ReifyFnPtr),
                     UnaryOpr::IsVariant { .. }
                     | UnaryOpr::Field { .. }
                     | UnaryOpr::IntegerTypeBound(..)
